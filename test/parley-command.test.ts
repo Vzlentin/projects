@@ -33,19 +33,13 @@ async function framed(slug: string): Promise<void> {
 /** Answers the call of the parley `slug` in the user's own words, then `ok` to its read-back: the parley is a contract. */
 async function contract(slug: string): Promise<void> {
 	await framed(slug);
-
-	const read = await send({ type: "parley", action: "read", slug });
-	const ids = "asks" in read ? read.asks.map((ask) => ask.id) : [];
-	const [call, readBack] = ids;
-
-	if (call === undefined || readBack === undefined) throw new Error("no asks");
 	await send({
 		type: "ask",
 		action: "answer",
 		caller: "user",
-		answers: [{ id: call, answer: "own", label: "In the store, with a view", words: ["Keep it.", "And the view."] }],
+		answers: [{ slug, n: 1, answer: "own", label: "In the store, with a view", words: ["Keep it.", "And the view."] }],
 	});
-	await send({ type: "ask", action: "answer", caller: "user", answers: [{ id: readBack, answer: "ok" }] });
+	await send({ type: "ask", action: "answer", caller: "user", answers: [{ slug, n: 2, answer: "ok" }] });
 	await untilContract(slug);
 }
 
@@ -60,15 +54,67 @@ afterAll(async () => {
 });
 
 describe("projects parley show", { timeout: 60_000 }, () => {
-	it("prints a contract with the answers and the words of the user, without the read-back", async () => {
+	it("prints a contract with the answers and the accepted terms, without the words of the user", async () => {
 		await contract("made");
 
 		expect(await projects(["parley", "show", "made"])).toEqual({
 			code: 0,
 			stdout:
 				"# Where asks live\n\nPick the place.\n\nAsks need **one** home.\n\n## 1. Where\n\nAnswer: In the store, with a view\n\n" +
-				"Keep it.\n\n" +
-				"And the view.\n\n## Design sense\n\nOne writer.\n\n## Evidence\n\n- The store has one writer\n- Files race\n",
+				"## Terms\n\nThese are the terms\n\n## Design sense\n\nOne writer.\n\n## Evidence\n\n- The store has one writer\n- Files race\n",
+			stderr: "",
+		});
+	});
+
+	it("prints the terms of the read-back answered ok, not the words of a corrected read-back", async () => {
+		const slug = "corrected";
+		const words = ["For the question Where, choose option b instead."];
+		await framed(slug);
+		await send({ type: "ask", action: "answer", caller: "user", answers: [{ slug, n: 1, answer: "a" }] });
+		await send({
+			type: "ask",
+			action: "answer",
+			caller: "user",
+			answers: [{ slug, n: 2, answer: "own", label: "Choose b", words }],
+		});
+		await send({ type: "ask", action: "answer", caller: "pi-1", answers: [{ slug, n: 1, answer: "b", words }] });
+		await send({
+			type: "ask",
+			action: "round",
+			caller: "pi-1",
+			parley: { slug },
+			asks: [{ title: "Keep asks in files (your answer to ask 1: b)" }],
+		});
+		await send({ type: "ask", action: "answer", caller: "user", answers: [{ slug, n: 3, answer: "ok" }] });
+		await untilContract(slug);
+
+		const result = await projects(["parley", "show", slug]);
+		expect(result).toEqual({
+			code: 0,
+			stdout:
+				"# Where asks live\n\nPick the place.\n\nAsks need **one** home.\n\n## 1. Where\n\nAnswer: In files\n\n" +
+				"## Terms\n\nKeep asks in files (your answer to ask 1: b)\n\n" +
+				"## Design sense\n\nOne writer.\n\n## Evidence\n\n- The store has one writer\n- Files race\n",
+			stderr: "",
+		});
+		expect(result.stdout).not.toContain("choose option b instead");
+	});
+
+	it("prints the words of an answered ask while the parley is open", async () => {
+		const slug = "answering";
+		await framed(slug);
+		await send({
+			type: "ask",
+			action: "answer",
+			caller: "user",
+			answers: [{ slug, n: 1, answer: "own", label: "In the store, with a view", words: ["Keep it."] }],
+		});
+
+		expect(await projects(["parley", "show", slug])).toEqual({
+			code: 0,
+			stdout:
+				"# Where asks live\n\nPick the place.\n\nAsks need **one** home.\n\n## 1. Where\n\nAnswer: In the store, with a view\n\n" +
+				"Keep it.\n\n## Design sense\n\nOne writer.\n\n## Evidence\n\n- The store has one writer\n- Files race\n",
 			stderr: "",
 		});
 	});
