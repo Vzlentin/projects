@@ -415,6 +415,43 @@ describe("projects store load", { timeout: 60_000 }, () => {
 		}
 	});
 
+	it("does not load the last of a thread: each thread gives the at of its newest message", async () => {
+		await createHost("load-last");
+		const message = { from: 1, direction: "in", state: "received", text: "Hi.", by: "cli" } as const;
+
+		const threads = [
+			{
+				id: 1,
+				topic: "A",
+				persons: [1],
+				messages: [
+					{ ...message, id: 1, thread: 1, at: 1_000 },
+					{ ...message, id: 2, thread: 1, at: 2_000 },
+				],
+			},
+			{ id: 2, topic: "B", persons: [1], last: 9_000, messages: [{ ...message, id: 3, thread: 2, at: 4_000 }] },
+			{ id: 3, topic: "C", persons: [1], last: 5_000, messages: [] },
+		];
+
+		const path = join(root, "load-last.json");
+		const file = { ...Value.Create(StoreFile), persons: [{ id: 1, name: "Sam" }], threads };
+		await writeFile(path, JSON.stringify(file));
+		expect(await load("load-last", path)).toMatchObject({ code: 0, stderr: "" });
+		const host = await startHost("load-last");
+
+		try {
+			expect(await send({ type: "thread", action: "list" }, "load-last")).toEqual({
+				threads: [
+					{ id: 1, topic: "A", persons: [1], last: 2_000 },
+					{ id: 2, topic: "B", persons: [1], last: 4_000 },
+					{ id: 3, topic: "C", persons: [1] },
+				],
+			});
+		} finally {
+			await host.close();
+		}
+	});
+
 	it("adds to durable.sqlite only objects and ID counters whose names start with project_", async () => {
 		await createHost("load-prefix");
 		const { dir } = statePaths("load-prefix");

@@ -46,7 +46,7 @@ export type Person = Static<typeof Person>;
 
 /**
  * A thread of messages with one or more persons. Its ID is the ID of its conversation, and `last` is the latest `at` of
- * its messages, absent while it has none.
+ * its messages, computed at each read, and absent while it has none.
  */
 export const Thread = Type.Object({
 	id: StoreId,

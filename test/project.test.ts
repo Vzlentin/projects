@@ -778,8 +778,10 @@ describe("the store of the project", { timeout: 30_000 }, () => {
 
 			// Each object is one row of its table, and the edit changed the row of the message in its place.
 			expect(storeRows(project, "SELECT id, name FROM project_person")).toEqual([sam, rufin]);
-			expect(storeRows(project, "SELECT id, topic, last FROM project_thread")).toEqual([
-				{ id: thread.id, topic: "Scope", last: draft.at },
+			expect(storeRows(project, "SELECT id, topic FROM project_thread")).toEqual([{ id: thread.id, topic: "Scope" }]);
+			expect(storeRows(project, "SELECT name FROM pragma_table_info('project_thread') ORDER BY cid")).toEqual([
+				{ name: "id" },
+				{ name: "topic" },
 			]);
 			expect(storeRows(project, "SELECT thread, person FROM project_thread_person ORDER BY rowid")).toEqual([
 				{ thread: thread.id, person: sam.id },

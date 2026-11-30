@@ -29,7 +29,7 @@ type SequenceTable = "project_rule" | "project_item";
  */
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS project_person (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS project_thread (id INTEGER PRIMARY KEY AUTOINCREMENT, topic TEXT NOT NULL, last INTEGER);
+CREATE TABLE IF NOT EXISTS project_thread (id INTEGER PRIMARY KEY AUTOINCREMENT, topic TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS project_thread_person (
 	thread INTEGER NOT NULL REFERENCES project_thread (id),
 	person INTEGER NOT NULL,
@@ -104,8 +104,11 @@ const ITEM_COLUMNS = `id, title, text, state, at, "by"`;
 
 const EDGE_COLUMNS = `"from", kind, "to", at, "by"`;
 
-/** The columns of a thread `t`, with its persons, in the order that they joined, as a JSON array. */
-const THREAD_COLUMNS = `t.id, t.topic, t.last,
+/**
+ * The columns of a thread `t`: its `last` is the greatest `at` of its messages, and its persons, in the order that they
+ * joined, are a JSON array.
+ */
+const THREAD_COLUMNS = `t.id, t.topic, (SELECT max(at) FROM project_message WHERE thread = t.id) AS last,
 	(SELECT json_group_array(person ORDER BY rowid) FROM project_thread_person WHERE thread = t.id) AS persons`;
 
 /** The columns of an item `i`, with its own edges, in the order of their writes, as a JSON array. */
@@ -402,29 +405,22 @@ export class StoreTx extends StoreReader {
 	}
 
 	/** Adds the thread `thread` with its persons, with the next ID when it has none, and gives it. */
-	async addThread(thread: Omit<Thread, "id"> & { id?: number }): Promise<Thread> {
+	async addThread(thread: Omit<Thread, "id" | "last"> & { id?: number }): Promise<Thread> {
 		const id = await this.#insert(
-			"INSERT INTO project_thread (id, topic, last) VALUES (?, ?, ?)",
+			"INSERT INTO project_thread (id, topic) VALUES (?, ?)",
 			thread.id ?? null,
 			thread.topic,
-			thread.last ?? null,
 		);
 
 		for (const person of thread.persons) await this.#join(id, person);
 		this.#record("thread", id);
 
-		return { ...thread, id, persons: [...thread.persons] };
+		return { id, topic: thread.topic, persons: [...thread.persons] };
 	}
 
 	/** Adds the person `person` to the thread `thread`, as its last person. */
 	async joinThread(thread: number, person: number): Promise<void> {
 		await this.#join(thread, person);
-		this.#record("thread", thread);
-	}
-
-	/** Sets the `last` of the thread `thread`, or removes it with `undefined`. */
-	async setLast(thread: number, last: number | undefined): Promise<void> {
-		await this.executor.run("UPDATE project_thread SET last = ? WHERE id = ?", last ?? null, thread);
 		this.#record("thread", thread);
 	}
 
@@ -437,6 +433,7 @@ export class StoreTx extends StoreReader {
 		);
 
 		this.#record("message", id);
+		this.#record("thread", message.thread);
 
 		return { ...message, id };
 	}
@@ -449,12 +446,14 @@ export class StoreTx extends StoreReader {
 			message.id,
 		);
 		this.#record("message", message.id);
+		this.#record("thread", message.thread);
 	}
 
-	/** Removes the message `id`. */
-	async removeMessage(id: number): Promise<void> {
-		await this.executor.run("DELETE FROM project_message WHERE id = ?", id);
-		this.#record("message", id);
+	/** Removes the message `message` from its thread. */
+	async removeMessage(message: Pick<FileMessage, "id" | "thread">): Promise<void> {
+		await this.executor.run("DELETE FROM project_message WHERE id = ?", message.id);
+		this.#record("message", message.id);
+		this.#record("thread", message.thread);
 	}
 
 	/** Adds the rule `rule`, with the next ID when it has none, and gives it. */

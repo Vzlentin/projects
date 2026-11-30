@@ -47,8 +47,8 @@ export async function joinThread(tx: StoreTx, input: ThreadJoin): Promise<Thread
 /**
  * Adds a message to the thread `input.thread`, with the state `received` for a message in and `draft` for a message out,
  * or `sent` for a message out with `input.state` `sent`, logged by the caller `by`, and gives it. `at` defaults to now.
- * The `last` of the thread becomes `at` when `at` is later. A message in from a person of the thread is a reply to each
- * message out of the thread that waits and is not later: a draft becomes `sent`, and a sent message `answered`.
+ * The thread gives the new `last` at its next read. A message in from a person of the thread is a reply to each message
+ * out of the thread that waits and is not later: a draft becomes `sent`, and a sent message `answered`.
  */
 export async function logMessage(tx: StoreTx, input: MessageLog, by: string): Promise<Message> {
 	if (input.state === "sent" && input.direction === "in") throw new Error("Only a message out can be logged as sent");
@@ -66,8 +66,6 @@ export async function logMessage(tx: StoreTx, input: MessageLog, by: string): Pr
 		await reply(tx, thread.id, at, by);
 	}
 
-	await tx.setLast(thread.id, Math.max(thread.last ?? at, at));
-
 	return replyMessage(message);
 }
 
@@ -76,8 +74,8 @@ export async function logMessage(tx: StoreTx, input: MessageLog, by: string): Pr
  * who becomes its `by`, and gives it. The message keeps its ID. Its direction is `out` for `user` and `in` for a
  * person, who must be a person of the thread. A message that keeps its direction keeps its state and its last change
  * of state. A message out that becomes a message in gets the state `received`, and a message in that becomes a message
- * out gets the state `draft`, changed at its time, as `logMessage` gives it. The edit moves no other message. The `last`
- * of the thread becomes the latest time of its messages.
+ * out gets the state `draft`, changed at its time, as `logMessage` gives it. The edit moves no other message. At its
+ * next read, the thread gives the latest time of its messages as its `last`.
  */
 export async function editMessage(tx: StoreTx, input: MessageEdit, by: string): Promise<Message> {
 	const found = await tx.message(input.message);
@@ -96,30 +94,21 @@ export async function editMessage(tx: StoreTx, input: MessageEdit, by: string): 
 	else message = { ...fields, direction: "out", state: "draft", changed: { at, by } };
 
 	await tx.putMessage(message);
-	await setLast(tx, thread.id);
 
 	return replyMessage(message);
 }
 
 /**
  * Removes the message `input.message`, and gives it as it was. A rule that is not retired and has it as its source
- * fails the delete, and a retired rule with it as its source loses its source. The `last` of the thread becomes the
- * latest time of the messages that remain, and goes when none remains.
+ * fails the delete, and a retired rule with it as its source loses its source. At its next read, the thread gives the
+ * latest time of the messages that remain as its `last`, and no `last` when none remains.
  */
 export async function deleteMessage(tx: StoreTx, input: MessageDelete): Promise<Message> {
 	const found = await tx.message(input.message);
 	await releaseSource(tx, found.id);
-	await tx.removeMessage(found.id);
-	await setLast(tx, found.thread);
+	await tx.removeMessage(found);
 
 	return replyMessage(found);
-}
-
-/** Sets the `last` of the thread `thread` to the latest time of its messages, or removes it when there is none. */
-async function setLast(tx: StoreTx, thread: number): Promise<void> {
-	const times = (await tx.messages(thread)).map((message) => message.at);
-
-	await tx.setLast(thread, times.length === 0 ? undefined : Math.max(...times));
 }
 
 /** Moves each message out of the thread `thread` that is not later than `at` with a reply by the caller `by`. */

@@ -36,7 +36,7 @@ export type FileMessage = Static<typeof FileMessage>;
  * The lists of the store: the persons, the threads with their messages, oldest first, the rules and the highest ID that
  * a rule had, the parleys, the asks, the todos of the project agent, the todos of each caller that is not a
  * conversation of the host, in caller order, the items, each with its edges, and the highest ID that an item had. The
- * state of each message out is in its message.
+ * state of each message out is in its message. The load does not read the `last` of a thread.
  */
 export const StoreFile = Type.Object({
 	version: Type.Literal(STORE_FILE_VERSION),

@@ -43,7 +43,6 @@ describe("project store", () => {
 
 			for (const out of await tx.outMessages(thread.id))
 				await tx.putMessage({ ...out, state: "sent", changed: { at: 2, by: "a" } });
-			await tx.setLast(thread.id, 1);
 		});
 
 		expect(writes).toHaveLength(1);
@@ -63,6 +62,30 @@ describe("project store", () => {
 		await store.write((tx) => tx.removeRule(rule.id));
 
 		expect(writes[1]).toEqual([{ table: "rule", id: rule.id }]);
+	});
+
+	it("tells a removed message, then its thread", async () => {
+		const message = await store.write(async (tx) => {
+			const ann = await tx.addPerson({ name: "Ann" });
+			const thread = await tx.addThread({ topic: "launch", persons: [ann.id] });
+
+			return await tx.addMessage({
+				thread: thread.id,
+				from: ann.id,
+				direction: "in",
+				state: "received",
+				at: 1,
+				text: "hello",
+				by: "agent",
+			});
+		});
+
+		await store.write((tx) => tx.removeMessage(message));
+
+		expect(writes[1]).toEqual([
+			{ table: "message", id: message.id },
+			{ table: "thread", id: message.thread },
+		]);
 	});
 
 	it("rolls a failed write back and tells no listener", async () => {

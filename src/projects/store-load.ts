@@ -82,7 +82,7 @@ async function writeStoreFile(store: ProjectStore, file: StoreFile): Promise<voi
 
 		for (const person of file.persons) await tx.addPerson(person);
 
-		for (const { messages, ...thread } of file.threads) {
+		for (const { messages, last: _, ...thread } of file.threads) {
 			await tx.addThread(thread);
 
 			for (const message of messages) {
