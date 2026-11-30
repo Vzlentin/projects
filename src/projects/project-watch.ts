@@ -124,18 +124,18 @@ class ProjectView implements StoreView<ProjectState, ProjectEvent> {
 		const items = this.#readItems();
 		const asks = await this.#host.asks.read(this.#host.harness, context);
 
-		const waiting = store.outMessages().filter((message) => isWaiting(message.state));
+		const waiting = (await store.outMessages()).filter((message) => isWaiting(message.state));
 
-		const threads: ProjectThread[] = store.threads().map((thread) => ({
+		const threads: ProjectThread[] = (await store.threads()).map((thread) => ({
 			...thread,
 			waits: waiting.filter((message) => message.thread === thread.id).map(replyMessage),
 		}));
 
 		return {
-			persons: store.persons(),
-			rules: store.rules({}),
+			persons: await store.persons(),
+			rules: await store.rules({}),
 			threads,
-			parleys: store.parleys(),
+			parleys: await store.parleys(),
 			...asks,
 			items: await items,
 			degraded: this.#host.degraded.list(),
@@ -169,12 +169,16 @@ class ProjectView implements StoreView<ProjectState, ProjectEvent> {
 		const all = this.#allStages;
 		this.#freshItems = new Set();
 		this.#allStages = false;
+		const first = this.#staged === undefined;
 		const map = this.#staged ?? new Map<number, StagedItem>();
+		this.#staged = map;
 
 		const { store } = this.#host;
-		const read = this.#staged === undefined ? store.items("open") : [...fresh].map((id) => store.item(id));
+		const read: WorkItem[] = [];
 
-		this.#staged = map;
+		if (first) read.push(...(await store.items("open")));
+		else for (const id of fresh) read.push(await store.item(id));
+
 		const open: WorkItem[] = [];
 		const left: WorkItem[] = [];
 

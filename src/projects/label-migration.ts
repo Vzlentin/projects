@@ -38,7 +38,7 @@ export async function migrateLabels(
 	if ((await harness.snapshot(LabelMove, context)) !== undefined) return;
 	const labelled: Edge[] = [];
 
-	for (const item of store.items()) {
+	for (const item of await store.items()) {
 		for (const edge of item.edges.filter(isAgentEdge)) {
 			if (await labelChild(edge.from.slice(AGENT_PREFIX.length), `item:${item.id}`)) labelled.push(edge);
 		}
@@ -46,8 +46,8 @@ export async function migrateLabels(
 
 	await harness.commit(async (tx) => {
 		(await tx.doc(LabelMove)).at = Date.now();
-		store.write((stx) => {
-			for (const edge of labelled) stx.removeEdge(edge);
+		await store.write(async (stx) => {
+			for (const edge of labelled) await stx.removeEdge(edge);
 		});
 	}, context);
 }

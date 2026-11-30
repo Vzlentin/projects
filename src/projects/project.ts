@@ -22,24 +22,24 @@ import { releaseSource } from "./project-rules.ts";
 import { knownAuthor, replyMessage, type StoreReader, type StoreTx } from "./project-store.ts";
 
 /** Adds a person with the next ID, and gives it. */
-export function addPerson(tx: StoreTx, input: PersonAdd): Person {
-	return tx.addPerson({ name: input.name });
+export async function addPerson(tx: StoreTx, input: PersonAdd): Promise<Person> {
+	return await tx.addPerson({ name: input.name });
 }
 
 /** Adds a thread with `persons` and the next ID, and gives it. */
-export function addThread(tx: StoreTx, input: ThreadAdd): Thread {
-	for (const id of input.persons) tx.person(id);
+export async function addThread(tx: StoreTx, input: ThreadAdd): Promise<Thread> {
+	for (const id of input.persons) await tx.person(id);
 
-	return tx.addThread({ topic: input.topic, persons: input.persons });
+	return await tx.addThread({ topic: input.topic, persons: input.persons });
 }
 
 /** Adds the person `input.person` to the thread `input.id`, and gives the thread. A person of the thread fails. */
-export function joinThread(tx: StoreTx, input: ThreadJoin): Thread {
-	tx.person(input.person);
-	const thread = tx.thread(input.id);
+export async function joinThread(tx: StoreTx, input: ThreadJoin): Promise<Thread> {
+	await tx.person(input.person);
+	const thread = await tx.thread(input.id);
 
 	if (thread.persons.includes(input.person)) throw new Error(`Person ${input.person} is already in thread ${input.id}`);
-	tx.joinThread(thread.id, input.person);
+	await tx.joinThread(thread.id, input.person);
 
 	return { ...thread, persons: [...thread.persons, input.person] };
 }
@@ -50,23 +50,23 @@ export function joinThread(tx: StoreTx, input: ThreadJoin): Thread {
  * The `last` of the thread becomes `at` when `at` is later. A message in from a person of the thread is a reply to each
  * message out of the thread that waits and is not later: a draft becomes `sent`, and a sent message `answered`.
  */
-export function logMessage(tx: StoreTx, input: MessageLog, by: string): Message {
+export async function logMessage(tx: StoreTx, input: MessageLog, by: string): Promise<Message> {
 	if (input.state === "sent" && input.direction === "in") throw new Error("Only a message out can be logged as sent");
-	const thread = tx.thread(input.thread);
-	knownAuthor(tx, input.from);
+	const thread = await tx.thread(input.thread);
+	await knownAuthor(tx, input.from);
 	const at = input.at ?? Date.now();
 	const fields = { thread: thread.id, from: input.from, at, text: input.text, by };
 
 	const message =
 		input.direction === "out"
-			? tx.addMessage({ ...fields, direction: "out", state: input.state ?? "draft", changed: { at, by } })
-			: tx.addMessage({ ...fields, direction: "in", state: "received" });
+			? await tx.addMessage({ ...fields, direction: "out", state: input.state ?? "draft", changed: { at, by } })
+			: await tx.addMessage({ ...fields, direction: "in", state: "received" });
 
 	if (input.direction === "in" && input.from !== "user" && thread.persons.includes(input.from)) {
-		reply(tx, thread.id, at, by);
+		await reply(tx, thread.id, at, by);
 	}
 
-	tx.setLast(thread.id, Math.max(thread.last ?? at, at));
+	await tx.setLast(thread.id, Math.max(thread.last ?? at, at));
 
 	return replyMessage(message);
 }
@@ -79,9 +79,9 @@ export function logMessage(tx: StoreTx, input: MessageLog, by: string): Message 
  * out gets the state `draft`, changed at its time, as `logMessage` gives it. The edit moves no other message. The `last`
  * of the thread becomes the latest time of its messages.
  */
-export function editMessage(tx: StoreTx, input: MessageEdit, by: string): Message {
-	const found = tx.message(input.message);
-	const thread = tx.thread(found.thread);
+export async function editMessage(tx: StoreTx, input: MessageEdit, by: string): Promise<Message> {
+	const found = await tx.message(input.message);
+	const thread = await tx.thread(found.thread);
 	const from = input.from ?? found.from;
 
 	if (input.from !== undefined && from !== "user" && !thread.persons.includes(from))
@@ -95,8 +95,8 @@ export function editMessage(tx: StoreTx, input: MessageEdit, by: string): Messag
 		message = { ...fields, direction: "out", state: found.state, changed: found.changed };
 	else message = { ...fields, direction: "out", state: "draft", changed: { at, by } };
 
-	tx.putMessage(message);
-	setLast(tx, thread.id);
+	await tx.putMessage(message);
+	await setLast(tx, thread.id);
 
 	return replyMessage(message);
 }
@@ -106,30 +106,30 @@ export function editMessage(tx: StoreTx, input: MessageEdit, by: string): Messag
  * fails the delete, and a retired rule with it as its source loses its source. The `last` of the thread becomes the
  * latest time of the messages that remain, and goes when none remains.
  */
-export function deleteMessage(tx: StoreTx, input: MessageDelete): Message {
-	const found = tx.message(input.message);
-	releaseSource(tx, found.id);
-	tx.removeMessage(found.id);
-	setLast(tx, found.thread);
+export async function deleteMessage(tx: StoreTx, input: MessageDelete): Promise<Message> {
+	const found = await tx.message(input.message);
+	await releaseSource(tx, found.id);
+	await tx.removeMessage(found.id);
+	await setLast(tx, found.thread);
 
 	return replyMessage(found);
 }
 
 /** Sets the `last` of the thread `thread` to the latest time of its messages, or removes it when there is none. */
-function setLast(tx: StoreTx, thread: number): void {
-	const times = tx.messages(thread).map((message) => message.at);
+async function setLast(tx: StoreTx, thread: number): Promise<void> {
+	const times = (await tx.messages(thread)).map((message) => message.at);
 
-	tx.setLast(thread, times.length === 0 ? undefined : Math.max(...times));
+	await tx.setLast(thread, times.length === 0 ? undefined : Math.max(...times));
 }
 
 /** Moves each message out of the thread `thread` that is not later than `at` with a reply by the caller `by`. */
-function reply(tx: StoreTx, thread: number, at: number, by: string): void {
+async function reply(tx: StoreTx, thread: number, at: number, by: string): Promise<void> {
 	const now = Date.now();
 
-	for (const out of tx.outMessages(thread)) {
+	for (const out of await tx.outMessages(thread)) {
 		const state = out.at <= at ? messageTransition(out.state, "reply") : undefined;
 
-		if (state !== undefined) tx.putMessage({ ...out, state, changed: { at: now, by } });
+		if (state !== undefined) await tx.putMessage({ ...out, state, changed: { at: now, by } });
 	}
 }
 
@@ -137,21 +137,21 @@ function reply(tx: StoreTx, thread: number, at: number, by: string): void {
  * Marks the message out `input.message` with `input.state` for the caller `by`, and gives it. A message in, and a mark
  * that its state cannot take, fail.
  */
-export function markMessage(tx: StoreTx, input: MessageMarkInput, by: string): Message {
+export async function markMessage(tx: StoreTx, input: MessageMarkInput, by: string): Promise<Message> {
 	const { message: id } = input;
-	const out = tx.message(id);
+	const out = await tx.message(id);
 
 	if (out.direction === "in") throw new Error(`Message ${id} is a message in: only a message out has a mark`);
 	const state = messageTransition(out.state, input.state);
 
 	if (state === undefined) throw new Error(`Message ${id} is ${out.state}: it cannot become ${input.state}`);
 	const marked: FileMessage = { ...out, state, changed: { at: Date.now(), by } };
-	tx.putMessage(marked);
+	await tx.putMessage(marked);
 
 	return replyMessage(marked);
 }
 
 /** The thread `id` and its messages, oldest first. */
-export function readThread(store: StoreReader, id: number): ThreadMessages {
-	return { thread: store.thread(id), messages: store.messages(id).map(replyMessage) };
+export async function readThread(store: StoreReader, id: number): Promise<ThreadMessages> {
+	return { thread: await store.thread(id), messages: (await store.messages(id)).map(replyMessage) };
 }

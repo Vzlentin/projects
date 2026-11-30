@@ -56,7 +56,7 @@ import {
 import { Type } from "typebox";
 import { Value } from "typebox/value";
 import { expect, vi } from "vite-plus/test";
-import { PROJECT_STORE_FILE, ProjectStore } from "../src/projects/project-store.ts";
+import { openProjectDatabase, PROJECT_STORE_FILE, ProjectStore } from "../src/projects/project-store.ts";
 import { ItemList } from "../src/protocol/item.ts";
 import { ProjectEvent, ProjectState } from "../src/protocol/project-watch.ts";
 import type { ProjectRequest, Replies as ProjectReplies } from "../src/protocol/requests.ts";
@@ -304,25 +304,32 @@ export async function readStores(host: string): Promise<StoreFile> {
 		BACKGROUND_CONTEXT,
 	);
 
-	const store = existsSync(join(dir, PROJECT_STORE_FILE)) ? ProjectStore.open(dir, 5_000) : undefined;
+	const db = existsSync(join(dir, PROJECT_STORE_FILE)) ? await openProjectDatabase(dir, 5_000) : undefined;
 	const { asks, todos } = fixtureHandles();
 
 	try {
+		const store = db === undefined ? undefined : await ProjectStore.open(db);
+		const threads: StoreFile["threads"] = [];
+
+		for (const thread of (await store?.threads()) ?? []) {
+			threads.push({ ...thread, messages: (await store?.messages(thread.id)) ?? [] });
+		}
+
 		return {
 			version: STORE_FILE_VERSION,
-			persons: store?.persons() ?? [],
-			threads: store?.threads().map((thread) => ({ ...thread, messages: store.messages(thread.id) })) ?? [],
-			rules: store?.rules({}) ?? [],
-			lastRule: store?.lastRule() ?? 0,
-			parleys: store?.parleys() ?? [],
+			persons: (await store?.persons()) ?? [],
+			threads,
+			rules: (await store?.rules({})) ?? [],
+			lastRule: (await store?.lastRule()) ?? 0,
+			parleys: (await store?.parleys()) ?? [],
 			asks: (await asks.read(harness, BACKGROUND_CONTEXT)).asks,
 			todos: (await todos.read(harness, ROOT_CONVERSATION_ID, BACKGROUND_CONTEXT)).todos,
 			callerTodos: await todos.callers(harness, storage, BACKGROUND_CONTEXT),
-			items: store?.items() ?? [],
-			lastItem: store?.lastItem() ?? 0,
+			items: (await store?.items()) ?? [],
+			lastItem: (await store?.lastItem()) ?? 0,
 		};
 	} finally {
-		store?.close();
+		await db?.close();
 		await harness.close(BACKGROUND_CONTEXT);
 	}
 }

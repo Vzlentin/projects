@@ -10,7 +10,7 @@ import { Value } from "typebox/value";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 import { digestHook } from "../src/projects/digest.ts";
 import { addItem as writeItem } from "../src/projects/items.ts";
-import { ProjectStore } from "../src/projects/project-store.ts";
+import { openProjectDatabase, ProjectStore } from "../src/projects/project-store.ts";
 import { DigestReply } from "../src/protocol/project.ts";
 import { models, newHost, root, send, setUp, tearDown } from "./helpers.ts";
 
@@ -50,11 +50,12 @@ describe("the digest", () => {
 		const dir = await mkdtemp(join(root, "digest-"));
 		const storage = await openNodeSqliteStorage(join(dir, "store.sqlite"));
 		const harness = await Harness.open(storage, { models, registry: createRegistry() }, BACKGROUND_CONTEXT);
-		const store = ProjectStore.open(dir, 0);
+		const db = await openProjectDatabase(dir, 0);
+		const store = await ProjectStore.open(db);
 
 		try {
 			const conversation = await harness.root(BACKGROUND_CONTEXT);
-			store.write((tx) => writeItem(tx, { title: "Ship" }, "cli"));
+			await store.write((tx) => writeItem(tx, { title: "Ship" }, "cli"));
 			const warnings: string[] = [];
 			const degraded = new Degraded((cause) => warnings.push(errorMessage(cause)));
 			const host = { harness, store, host: "digest-failed", degraded };
@@ -77,7 +78,7 @@ describe("the digest", () => {
 			]);
 			expect(host.degraded.list()).toEqual([]);
 		} finally {
-			store.close();
+			await db.close();
 			await harness.close(BACKGROUND_CONTEXT);
 		}
 	});
@@ -86,12 +87,13 @@ describe("the digest", () => {
 		const dir = await mkdtemp(join(root, "digest-"));
 		const storage = await openNodeSqliteStorage(join(dir, "store.sqlite"));
 		const harness = await Harness.open(storage, { models, registry: createRegistry() }, BACKGROUND_CONTEXT);
-		const store = ProjectStore.open(dir, 0);
+		const db = await openProjectDatabase(dir, 0);
+		const store = await ProjectStore.open(db);
 
 		try {
 			const agent = { model: { provider: "faux", modelId: "faux-1" }, compaction: { keepRecentTokens: 0 } };
 			const conversation = await harness.root(BACKGROUND_CONTEXT, { agent });
-			store.write((tx) => writeItem(tx, { title: "Ship" }, "cli"));
+			await store.write((tx) => writeItem(tx, { title: "Ship" }, "cli"));
 			const degraded = new Degraded(() => {});
 			const host = { harness, store, host: "digest-head", degraded };
 			const hook = digestHook(() => host);
@@ -121,7 +123,7 @@ describe("the digest", () => {
 			expect(written.map((key) => key.split(":").at(-1))).toEqual(Array(3).fill(written[0]?.split(":").at(-1)));
 			expect(degraded.list()).toEqual([]);
 		} finally {
-			store.close();
+			await db.close();
 			await harness.close(BACKGROUND_CONTEXT);
 		}
 	});

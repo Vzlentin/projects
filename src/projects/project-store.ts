@@ -1,13 +1,15 @@
 /**
  * `project.sqlite`: the persons, the threads with their persons, the messages, the rules, the parleys, and the work
  * items with their edges of the project, as plain tables beside `durable.sqlite`. The host is the only writer: a write
- * is one synchronous transaction, and the store tells its listeners the table and the ID of each object that it
- * changed, after the commit, or after the commit of `durable.sqlite` that the write is part of. An async transaction,
- * such as the import of a store file, tells no listener. Each table gives the next ID of its list and never gives an ID
- * again. The edges give the items of each end, and the `needs` edges that go to an item.
+ * is one transaction, and the store tells its listeners the table and the ID of each object that it changed, after the
+ * commit, or after the commit of `durable.sqlite` that the write is part of. A plain transaction, such as the import of
+ * a store file, tells no listener. Each table gives the next ID of its list and never gives an ID again. The edges give
+ * the items of each end, and the `needs` edges that go to an item.
  */
+import { AsyncLocalStorage } from "node:async_hooks";
 import { join } from "node:path";
-import { DatabaseSync, type SQLInputValue, type SQLOutputValue } from "node:sqlite";
+import type { SqliteDatabase, SqliteExecutor, SqliteValue } from "@earendil-works/chord/sqlite";
+import { openNodeSqliteDatabase } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { ParleyFields } from "@vzlentin/harness/protocol";
 import { type TSchema, Type } from "typebox";
 import { Value } from "typebox/value";
@@ -99,6 +101,15 @@ const ITEM_COLUMNS = `id, title, text, state, at, "by"`;
 
 const EDGE_COLUMNS = `"from", kind, "to", at, "by"`;
 
+/** The columns of a thread `t`, with its persons, in the order that they joined, as a JSON array. */
+const THREAD_COLUMNS = `t.id, t.topic, t.last,
+	(SELECT json_group_array(person ORDER BY rowid) FROM thread_person WHERE thread = t.id) AS persons`;
+
+/** The columns of an item `i`, with its own edges, in the order of their writes, as a JSON array. */
+const ITEM_WITH_EDGES_COLUMNS = `${ITEM_COLUMNS},
+	(SELECT json_group_array(json_object('from', "from", 'kind', kind, 'to', "to", 'at', at, 'by', "by") ORDER BY id)
+		FROM edge WHERE "from" = 'item:' || i.id OR ("to" = 'item:' || i.id AND kind <> 'needs')) AS edges`;
+
 /** A parley row, with its evidence as JSON text. */
 const ParleyRow = Type.Object({
 	...ParleyFields,
@@ -108,8 +119,11 @@ const ParleyRow = Type.Object({
 	context: Type.Optional(Type.String()),
 });
 
-/** An item row, without its edges. */
-const ItemRow = Type.Omit(WorkItem, ["edges"]);
+/** An item row, with its edges as JSON text. */
+const ItemRow = Type.Object({ ...Type.Omit(WorkItem, ["edges"]).properties, edges: Type.String() });
+
+/** A thread row, with its persons as JSON text. */
+const ThreadRow = Type.Object({ ...Type.Omit(Thread, ["persons"]).properties, persons: Type.String() });
 
 /** A parley as a write gives it, with the next ID when it has none. */
 type NewParley = DistributiveOmit<Parley, "id"> & { id?: number };
@@ -139,49 +153,59 @@ export type StoreChange = { readonly table: ChangedTable; readonly id: number };
  */
 export type StoreListener = (changes: readonly StoreChange[]) => void;
 
+/** The message of a call of the store while a write of the same context runs. */
+const WRITE_IN_PROGRESS = "A write of the project store is in progress";
+
 /** The reads of the store. */
 export class StoreReader {
-	protected readonly db: DatabaseSync;
+	readonly #executor: SqliteExecutor;
 
-	constructor(db: DatabaseSync) {
-		this.db = db;
+	constructor(executor: SqliteExecutor) {
+		this.#executor = executor;
+	}
+
+	/** The executor that each read runs on. */
+	protected get executor(): SqliteExecutor {
+		return this.#executor;
 	}
 
 	/** The persons, in ID order. */
-	persons(): Person[] {
+	async persons(): Promise<Person[]> {
 		return this.#rows(Person, "SELECT id, name FROM person ORDER BY id");
 	}
 
 	/** The person `id`. An ID of no person fails with `Unknown person: <id>`. */
-	person(id: number): Person {
-		return this.#rows(Person, "SELECT id, name FROM person WHERE id = ?", id)[0] ?? unknown("person", id);
+	async person(id: number): Promise<Person> {
+		return (await this.#rows(Person, "SELECT id, name FROM person WHERE id = ?", id))[0] ?? unknown("person", id);
 	}
 
 	/** The threads, in ID order, each with its persons in the order that they joined. */
-	threads(): Thread[] {
-		return this.#threads("SELECT id, topic, last FROM thread ORDER BY id");
+	async threads(): Promise<Thread[]> {
+		return this.#threads(`SELECT ${THREAD_COLUMNS} FROM thread AS t ORDER BY t.id`);
 	}
 
 	/** The thread `id`. An ID of no thread fails with `Unknown thread: <id>`. */
-	thread(id: number): Thread {
-		return this.#threads("SELECT id, topic, last FROM thread WHERE id = ?", id)[0] ?? unknown("thread", id);
+	async thread(id: number): Promise<Thread> {
+		return (
+			(await this.#threads(`SELECT ${THREAD_COLUMNS} FROM thread AS t WHERE t.id = ?`, id))[0] ?? unknown("thread", id)
+		);
 	}
 
 	/** The messages of the thread `thread`, in ID order. */
-	messages(thread: number): FileMessage[] {
+	async messages(thread: number): Promise<FileMessage[]> {
 		return this.#messages(FileMessage, `SELECT ${MESSAGE_COLUMNS} FROM message WHERE thread = ? ORDER BY id`, thread);
 	}
 
 	/** The message `id`. An ID of no message fails with `Unknown message: <id>`. */
-	message(id: number): FileMessage {
+	async message(id: number): Promise<FileMessage> {
 		return (
-			this.#messages(FileMessage, `SELECT ${MESSAGE_COLUMNS} FROM message WHERE id = ?`, id)[0] ??
+			(await this.#messages(FileMessage, `SELECT ${MESSAGE_COLUMNS} FROM message WHERE id = ?`, id))[0] ??
 			unknown("message", id)
 		);
 	}
 
 	/** The messages out, in ID order: with `thread`, only those of that thread. */
-	outMessages(thread?: number): OutFileMessage[] {
+	async outMessages(thread?: number): Promise<OutFileMessage[]> {
 		return this.#messages(
 			OutFileMessage,
 			`SELECT ${MESSAGE_COLUMNS} FROM message WHERE direction = 'out' AND (?1 IS NULL OR thread = ?1) ORDER BY id`,
@@ -190,7 +214,7 @@ export class StoreReader {
 	}
 
 	/** The rules, in ID order: with `filter`, only those of its kind and its status. */
-	rules(filter: RuleFilter): Rule[] {
+	async rules(filter: RuleFilter): Promise<Rule[]> {
 		return this.#rows(
 			Rule,
 			`SELECT ${RULE_COLUMNS} FROM rule WHERE (?1 IS NULL OR kind = ?1) AND (?2 IS NULL OR status = ?2) ORDER BY id`,
@@ -200,70 +224,73 @@ export class StoreReader {
 	}
 
 	/** The rule `id`. An ID of no rule fails with `Unknown rule: <id>`. */
-	rule(id: number): Rule {
-		return this.findRule(id) ?? unknown("rule", id);
+	async rule(id: number): Promise<Rule> {
+		return (await this.findRule(id)) ?? unknown("rule", id);
 	}
 
 	/** The rule `id`, or `undefined` when there is no such rule. */
-	findRule(id: number): Rule | undefined {
-		return this.#rows(Rule, `SELECT ${RULE_COLUMNS} FROM rule WHERE id = ?`, id)[0];
+	async findRule(id: number): Promise<Rule | undefined> {
+		return (await this.#rows(Rule, `SELECT ${RULE_COLUMNS} FROM rule WHERE id = ?`, id))[0];
 	}
 
 	/** The rules that have the message `source` as their source, in ID order. */
-	rulesWithSource(source: number): Rule[] {
+	async rulesWithSource(source: number): Promise<Rule[]> {
 		return this.#rows(Rule, `SELECT ${RULE_COLUMNS} FROM rule WHERE source = ? ORDER BY id`, source);
 	}
 
 	/** The highest ID that a rule had, also a rule that is gone, or 0 when no rule was set. */
-	lastRule(): number {
-		return this.#sequence("rule") ?? 0;
+	async lastRule(): Promise<number> {
+		return (await this.#sequence("rule")) ?? 0;
 	}
 
 	/** The parleys, in ID order. */
-	parleys(): Parley[] {
+	async parleys(): Promise<Parley[]> {
 		return this.#parleys(`SELECT ${PARLEY_COLUMNS} FROM parley ORDER BY id`);
 	}
 
 	/** The parley `id`. An ID of no parley fails with `Unknown parley: <id>`. */
-	parley(id: number): Parley {
-		return this.findParley(id) ?? unknown("parley", id);
+	async parley(id: number): Promise<Parley> {
+		return (await this.findParley(id)) ?? unknown("parley", id);
 	}
 
 	/** The parley `id`, or `undefined` when there is no such parley. */
-	findParley(id: number): Parley | undefined {
-		return this.#parleys(`SELECT ${PARLEY_COLUMNS} FROM parley WHERE id = ?`, id)[0];
+	async findParley(id: number): Promise<Parley | undefined> {
+		return (await this.#parleys(`SELECT ${PARLEY_COLUMNS} FROM parley WHERE id = ?`, id))[0];
 	}
 
 	/** The parley `slug`. A slug of no parley fails with `Unknown parley: <slug>`. */
-	parleyBySlug(slug: string): Parley {
-		return this.findParleyBySlug(slug) ?? unknown("parley", slug);
+	async parleyBySlug(slug: string): Promise<Parley> {
+		return (await this.findParleyBySlug(slug)) ?? unknown("parley", slug);
 	}
 
 	/** The parley `slug`, or `undefined` when there is no such parley. */
-	findParleyBySlug(slug: string): Parley | undefined {
-		return this.#parleys(`SELECT ${PARLEY_COLUMNS} FROM parley WHERE slug = ?`, slug)[0];
+	async findParleyBySlug(slug: string): Promise<Parley | undefined> {
+		return (await this.#parleys(`SELECT ${PARLEY_COLUMNS} FROM parley WHERE slug = ?`, slug))[0];
 	}
 
 	/** The items, in ID order, each with its own edges: with `state`, only those in that state. */
-	items(state?: ItemState): WorkItem[] {
-		return this.#items(`SELECT ${ITEM_COLUMNS} FROM item WHERE (?1 IS NULL OR state = ?1) ORDER BY id`, state ?? null);
+	async items(state?: ItemState): Promise<WorkItem[]> {
+		return this.#items(
+			`SELECT ${ITEM_WITH_EDGES_COLUMNS} FROM item AS i WHERE (?1 IS NULL OR state = ?1) ORDER BY id`,
+			state ?? null,
+		);
 	}
 
 	/**
 	 * The item `id`, in any state, with its own edges in the order of their writes: the edges from the item, and the
 	 * edges to it that are not `needs`. An ID of no item fails with `Unknown item: <id>`.
 	 */
-	item(id: number): WorkItem {
-		return this.findItem(id) ?? unknown("item", id);
+	async item(id: number): Promise<WorkItem> {
+		return (await this.findItem(id)) ?? unknown("item", id);
 	}
 
 	/** The item `id` with its own edges, or `undefined` when there is no such item. */
-	findItem(id: number): WorkItem | undefined {
-		return this.#items(`SELECT ${ITEM_COLUMNS} FROM item WHERE id = ?`, id)[0];
+	async findItem(id: number): Promise<WorkItem | undefined> {
+		return (await this.#items(`SELECT ${ITEM_WITH_EDGES_COLUMNS} FROM item AS i WHERE id = ?`, id))[0];
 	}
 
 	/** The `needs` edges that go to the item `id` from other items, in the ID order of those items. */
-	incomingNeeds(id: number): Edge[] {
+	async incomingNeeds(id: number): Promise<Edge[]> {
 		return this.#rows(
 			Edge,
 			`SELECT ${EDGE_COLUMNS} FROM edge WHERE kind = 'needs' AND "to" = ? ORDER BY CAST(substr("from", 6) AS INTEGER), id`,
@@ -272,22 +299,24 @@ export class StoreReader {
 	}
 
 	/** The IDs of the items whose edges come from `end`, a `run:`, a `parley:` or an `agent:` reference, in ID order. */
-	itemsFrom(end: string): number[] {
-		return this.#rows(
+	async itemsFrom(end: string): Promise<number[]> {
+		const rows = await this.#rows(
 			Type.Object({ id: Type.Integer() }),
 			`SELECT DISTINCT CAST(substr("to", 6) AS INTEGER) AS id FROM edge WHERE "from" = ? AND "to" LIKE 'item:%' ORDER BY id`,
 			end,
-		).map((row) => row.id);
+		);
+
+		return rows.map((row) => row.id);
 	}
 
 	/** The highest ID that an item had, or `undefined` when the store has no counter of the IDs of items. */
-	lastItem(): number | undefined {
+	async lastItem(): Promise<number | undefined> {
 		return this.#sequence("item");
 	}
 
 	/** The last ID that the table `table` gave, or `undefined` when it has none. */
-	#sequence(table: string): number | undefined {
-		const [row] = this.#rows(
+	async #sequence(table: string): Promise<number | undefined> {
+		const [row] = await this.#rows(
 			Type.Object({ seq: Type.Integer() }),
 			"SELECT seq FROM sqlite_sequence WHERE name = ?",
 			table,
@@ -297,38 +326,33 @@ export class StoreReader {
 	}
 
 	/** The parleys of `sql` with `params`. */
-	#parleys(sql: string, ...params: SQLInputValue[]): Parley[] {
-		return this.#rows(ParleyRow, sql, ...params).map(({ evidence, ...parley }) =>
+	async #parleys(sql: string, ...params: SqliteValue[]): Promise<Parley[]> {
+		const rows = await this.#rows(ParleyRow, sql, ...params);
+
+		return rows.map(({ evidence, ...parley }) =>
 			Value.Parse(Parley, evidence === undefined ? parley : { ...parley, evidence: JSON.parse(evidence) }),
 		);
 	}
 
 	/** The items of `sql` with `params`, each with its own edges. */
-	#items(sql: string, ...params: SQLInputValue[]): WorkItem[] {
-		return this.#rows(ItemRow, sql, ...params).map((item) => {
-			const ref = `item:${item.id}`;
+	async #items(sql: string, ...params: SqliteValue[]): Promise<WorkItem[]> {
+		const rows = await this.#rows(ItemRow, sql, ...params);
 
-			const edges = this.#rows(
-				Edge,
-				`SELECT ${EDGE_COLUMNS} FROM edge WHERE "from" = ?1 OR ("to" = ?1 AND kind <> 'needs') ORDER BY id`,
-				ref,
-			);
-
-			return { ...item, edges };
-		});
+		return rows.map(({ edges, ...item }) => ({ ...item, edges: Value.Parse(Type.Array(Edge), JSON.parse(edges)) }));
 	}
 
-	#threads(sql: string, ...params: SQLInputValue[]): Thread[] {
-		const persons = this.db.prepare("SELECT person FROM thread_person WHERE thread = ? ORDER BY rowid");
+	/** The threads of `sql` with `params`, each with its persons. */
+	async #threads(sql: string, ...params: SqliteValue[]): Promise<Thread[]> {
+		const rows = await this.#rows(ThreadRow, sql, ...params);
 
-		return this.#rows(Type.Omit(Thread, ["persons"]), sql, ...params).map((thread) =>
-			Value.Parse(Thread, { ...thread, persons: persons.all(thread.id).map((row) => row.person) }),
-		);
+		return rows.map(({ persons, ...thread }) => Value.Parse(Thread, { ...thread, persons: JSON.parse(persons) }));
 	}
 
 	/** The messages of `sql` with `params`, each parsed with `schema`. */
-	#messages<T extends TSchema>(schema: T, sql: string, ...params: SQLInputValue[]) {
-		return this.#rows(MessageRow, sql, ...params).map(({ changedAt, changedBy, ...message }) =>
+	async #messages<T extends TSchema>(schema: T, sql: string, ...params: SqliteValue[]) {
+		const rows = await this.#rows(MessageRow, sql, ...params);
+
+		return rows.map(({ changedAt, changedBy, ...message }) =>
 			Value.Parse(
 				schema,
 				changedAt === undefined ? message : { ...message, changed: { at: changedAt, by: changedBy } },
@@ -337,11 +361,10 @@ export class StoreReader {
 	}
 
 	/** The rows of `sql` with `params`, each without its NULL columns and parsed with `schema`. */
-	#rows<T extends TSchema>(schema: T, sql: string, ...params: SQLInputValue[]) {
-		return this.db
-			.prepare(sql)
-			.all(...params)
-			.map((row) => Value.Parse(schema, withoutNulls(row)));
+	async #rows<T extends TSchema>(schema: T, sql: string, ...params: SqliteValue[]) {
+		const rows = await this.executor.all<Record<string, SqliteValue>>(sql, ...params);
+
+		return rows.map((row) => Value.Parse(schema, withoutNulls(row)));
 	}
 }
 
@@ -356,43 +379,43 @@ export class StoreTx extends StoreReader {
 	}
 
 	/** Adds the person `person`, with the next ID when it has none, and gives it. */
-	addPerson(person: Omit<Person, "id"> & { id?: number }): Person {
-		const id = this.#insert("INSERT INTO person (id, name) VALUES (?, ?)", person.id ?? null, person.name);
+	async addPerson(person: Omit<Person, "id"> & { id?: number }): Promise<Person> {
+		const id = await this.#insert("INSERT INTO person (id, name) VALUES (?, ?)", person.id ?? null, person.name);
 		this.#record("person", id);
 
 		return { id, name: person.name };
 	}
 
 	/** Adds the thread `thread` with its persons, with the next ID when it has none, and gives it. */
-	addThread(thread: Omit<Thread, "id"> & { id?: number }): Thread {
-		const id = this.#insert(
+	async addThread(thread: Omit<Thread, "id"> & { id?: number }): Promise<Thread> {
+		const id = await this.#insert(
 			"INSERT INTO thread (id, topic, last) VALUES (?, ?, ?)",
 			thread.id ?? null,
 			thread.topic,
 			thread.last ?? null,
 		);
 
-		for (const person of thread.persons) this.#join(id, person);
+		for (const person of thread.persons) await this.#join(id, person);
 		this.#record("thread", id);
 
 		return { ...thread, id, persons: [...thread.persons] };
 	}
 
 	/** Adds the person `person` to the thread `thread`, as its last person. */
-	joinThread(thread: number, person: number): void {
-		this.#join(thread, person);
+	async joinThread(thread: number, person: number): Promise<void> {
+		await this.#join(thread, person);
 		this.#record("thread", thread);
 	}
 
 	/** Sets the `last` of the thread `thread`, or removes it with `undefined`. */
-	setLast(thread: number, last: number | undefined): void {
-		this.db.prepare("UPDATE thread SET last = ? WHERE id = ?").run(last ?? null, thread);
+	async setLast(thread: number, last: number | undefined): Promise<void> {
+		await this.executor.run("UPDATE thread SET last = ? WHERE id = ?", last ?? null, thread);
 		this.#record("thread", thread);
 	}
 
 	/** Adds the message `message`, with the next ID when it has none, and gives it. */
-	addMessage(message: DistributiveOmit<FileMessage, "id"> & { id?: number }): FileMessage {
-		const id = this.#insert(
+	async addMessage(message: DistributiveOmit<FileMessage, "id"> & { id?: number }): Promise<FileMessage> {
+		const id = await this.#insert(
 			`INSERT INTO message (id, thread, person, direction, state, at, text, "by", changed_at, changed_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			message.id ?? null,
 			...messageValues(message),
@@ -404,24 +427,24 @@ export class StoreTx extends StoreReader {
 	}
 
 	/** Writes `message` over the message of its ID. */
-	putMessage(message: FileMessage): void {
-		this.db
-			.prepare(
-				`UPDATE message SET thread = ?, person = ?, direction = ?, state = ?, at = ?, text = ?, "by" = ?, changed_at = ?, changed_by = ? WHERE id = ?`,
-			)
-			.run(...messageValues(message), message.id);
+	async putMessage(message: FileMessage): Promise<void> {
+		await this.executor.run(
+			`UPDATE message SET thread = ?, person = ?, direction = ?, state = ?, at = ?, text = ?, "by" = ?, changed_at = ?, changed_by = ? WHERE id = ?`,
+			...messageValues(message),
+			message.id,
+		);
 		this.#record("message", message.id);
 	}
 
 	/** Removes the message `id`. */
-	removeMessage(id: number): void {
-		this.db.prepare("DELETE FROM message WHERE id = ?").run(id);
+	async removeMessage(id: number): Promise<void> {
+		await this.executor.run("DELETE FROM message WHERE id = ?", id);
 		this.#record("message", id);
 	}
 
 	/** Adds the rule `rule`, with the next ID when it has none, and gives it. */
-	addRule(rule: Omit<Rule, "id"> & { id?: number }): Rule {
-		const id = this.#insert(
+	async addRule(rule: Omit<Rule, "id"> & { id?: number }): Promise<Rule> {
+		const id = await this.#insert(
 			`INSERT INTO rule (id, name, kind, value, status, said_by, source, thread, words, replaces, at, "by") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			rule.id ?? null,
 			...ruleValues(rule),
@@ -433,29 +456,29 @@ export class StoreTx extends StoreReader {
 	}
 
 	/** Writes `rule` over the rule of its ID. */
-	putRule(rule: Rule): void {
-		this.db
-			.prepare(
-				`UPDATE rule SET name = ?, kind = ?, value = ?, status = ?, said_by = ?, source = ?, thread = ?, words = ?, replaces = ?, at = ?, "by" = ? WHERE id = ?`,
-			)
-			.run(...ruleValues(rule), rule.id);
+	async putRule(rule: Rule): Promise<void> {
+		await this.executor.run(
+			`UPDATE rule SET name = ?, kind = ?, value = ?, status = ?, said_by = ?, source = ?, thread = ?, words = ?, replaces = ?, at = ?, "by" = ? WHERE id = ?`,
+			...ruleValues(rule),
+			rule.id,
+		);
 		this.#record("rule", rule.id);
 	}
 
 	/** Removes the rule `id`. Its ID is never given again. */
-	removeRule(id: number): void {
-		this.db.prepare("DELETE FROM rule WHERE id = ?").run(id);
+	async removeRule(id: number): Promise<void> {
+		await this.executor.run("DELETE FROM rule WHERE id = ?", id);
 		this.#record("rule", id);
 	}
 
 	/** Makes `last` the highest ID that a rule had, when it is higher. */
-	raiseLastRule(last: number): void {
-		if (last > this.lastRule()) this.#setSequence("rule", last);
+	async raiseLastRule(last: number): Promise<void> {
+		if (last > (await this.lastRule())) await this.#setSequence("rule", last);
 	}
 
 	/** Adds the parley `parley`, with the next ID when it has none, and gives it. */
-	addParley(parley: NewParley): Parley {
-		const id = this.#insert(
+	async addParley(parley: NewParley): Promise<Parley> {
+		const id = await this.#insert(
 			`INSERT INTO parley (id, slug, title, goal, evidence, design_sense, status, at, "by", context) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			parley.id ?? null,
 			...parleyValues(parley),
@@ -467,18 +490,18 @@ export class StoreTx extends StoreReader {
 	}
 
 	/** Writes `parley` over the parley of its ID. */
-	putParley(parley: Parley): void {
-		this.db
-			.prepare(
-				`UPDATE parley SET slug = ?, title = ?, goal = ?, evidence = ?, design_sense = ?, status = ?, at = ?, "by" = ?, context = ? WHERE id = ?`,
-			)
-			.run(...parleyValues(parley), parley.id);
+	async putParley(parley: Parley): Promise<void> {
+		await this.executor.run(
+			`UPDATE parley SET slug = ?, title = ?, goal = ?, evidence = ?, design_sense = ?, status = ?, at = ?, "by" = ?, context = ? WHERE id = ?`,
+			...parleyValues(parley),
+			parley.id,
+		);
 		this.#record("parley", parley.id);
 	}
 
 	/** Adds the item `item` with no edge, with the next ID when it has none, and gives it. */
-	addItem(item: NewItem): WorkItem {
-		const id = this.#insert(
+	async addItem(item: NewItem): Promise<WorkItem> {
+		const id = await this.#insert(
 			`INSERT INTO item (id, title, text, state, at, "by") VALUES (?, ?, ?, ?, ?, ?)`,
 			item.id ?? null,
 			...itemValues(item),
@@ -490,25 +513,37 @@ export class StoreTx extends StoreReader {
 	}
 
 	/** Writes the fields of `item` over the item of its ID. Its edges do not change. */
-	putItem(item: Omit<WorkItem, "edges">): void {
-		this.db
-			.prepare(`UPDATE item SET title = ?, text = ?, state = ?, at = ?, "by" = ? WHERE id = ?`)
-			.run(...itemValues(item), item.id);
+	async putItem(item: Omit<WorkItem, "edges">): Promise<void> {
+		await this.executor.run(
+			`UPDATE item SET title = ?, text = ?, state = ?, at = ?, "by" = ? WHERE id = ?`,
+			...itemValues(item),
+			item.id,
+		);
 		this.#record("item", item.id);
 	}
 
 	/** Adds the edge `edge` as the last edge of its item. */
-	addEdge(edge: Edge): void {
+	async addEdge(edge: Edge): Promise<void> {
 		const { from, kind, to, at, by } = edge;
-		this.db
-			.prepare(`INSERT INTO edge ("from", kind, "to", at, "by") VALUES (?, ?, ?, ?, ?)`)
-			.run(from, kind, to, at, by);
+		await this.executor.run(
+			`INSERT INTO edge ("from", kind, "to", at, "by") VALUES (?, ?, ?, ?, ?)`,
+			from,
+			kind,
+			to,
+			at,
+			by,
+		);
 		this.#record("item", edgeEnds(edge).id);
 	}
 
 	/** Removes the edges with the ends and the kind of `edge`. */
-	removeEdge(edge: EdgeInput): void {
-		this.db.prepare(`DELETE FROM edge WHERE "from" = ? AND kind = ? AND "to" = ?`).run(edge.from, edge.kind, edge.to);
+	async removeEdge(edge: EdgeInput): Promise<void> {
+		await this.executor.run(
+			`DELETE FROM edge WHERE "from" = ? AND kind = ? AND "to" = ?`,
+			edge.from,
+			edge.kind,
+			edge.to,
+		);
 		this.#record("item", edgeEnds(edge).id);
 	}
 
@@ -516,29 +551,34 @@ export class StoreTx extends StoreReader {
 	 * Writes `items`, each with its edges, with their IDs, and makes `last` the highest ID that an item had, when it is
 	 * higher. The counter of the IDs of items exists after it, also with no item.
 	 */
-	loadItems(items: readonly WorkItem[], last: number): void {
+	async loadItems(items: readonly WorkItem[], last: number): Promise<void> {
 		for (const { edges, ...item } of items) {
-			this.addItem(item);
+			await this.addItem(item);
 
-			for (const edge of edges) this.addEdge(edge);
+			for (const edge of edges) await this.addEdge(edge);
 		}
 
-		const stored = this.lastItem();
+		const stored = await this.lastItem();
 
-		if (stored === undefined || last > stored) this.#setSequence("item", last);
+		if (stored === undefined || last > stored) await this.#setSequence("item", last);
 	}
 
-	#setSequence(table: string, last: number): void {
-		this.db.prepare("DELETE FROM sqlite_sequence WHERE name = ?").run(table);
-		this.db.prepare("INSERT INTO sqlite_sequence (name, seq) VALUES (?, ?)").run(table, last);
+	async #setSequence(table: string, last: number): Promise<void> {
+		await this.executor.run("DELETE FROM sqlite_sequence WHERE name = ?", table);
+		await this.executor.run("INSERT INTO sqlite_sequence (name, seq) VALUES (?, ?)", table, last);
 	}
 
-	#insert(sql: string, ...params: SQLInputValue[]): number {
-		return Number(this.db.prepare(sql).run(...params).lastInsertRowid);
+	/** Runs the insert `sql` with `params`, and gives the ID of its row. */
+	async #insert(sql: string, ...params: SqliteValue[]): Promise<number> {
+		const row = await this.executor.get<{ id: number }>(`${sql} RETURNING id`, ...params);
+
+		if (row === undefined) throw new Error(`An insert gave no row: ${sql}`);
+
+		return Number(row.id);
 	}
 
-	#join(thread: number, person: number): void {
-		this.db.prepare("INSERT INTO thread_person (thread, person) VALUES (?, ?)").run(thread, person);
+	async #join(thread: number, person: number): Promise<void> {
+		await this.executor.run("INSERT INTO thread_person (thread, person) VALUES (?, ?)", thread, person);
 	}
 
 	/** Records a change of the object `id` of `table`, as its last change. */
@@ -549,45 +589,69 @@ export class StoreTx extends StoreReader {
 	}
 }
 
-/** The store of a project, open on its file. */
+/**
+ * Opens the file `file`, default `project.sqlite`, in the directory `dir`, with its foreign keys on. A lock that another
+ * process holds makes a statement wait up to `busyTimeoutMs` ms: node:sqlite waits synchronously, so the wait stops the
+ * event loop. The caller closes the handle.
+ */
+export async function openProjectDatabase(
+	dir: string,
+	busyTimeoutMs: number,
+	file = PROJECT_STORE_FILE,
+): Promise<SqliteDatabase> {
+	const db = await openNodeSqliteDatabase(join(dir, file), { busyTimeoutMs });
+
+	try {
+		await db.exec("PRAGMA foreign_keys = ON");
+	} catch (error) {
+		await db.close();
+		throw error;
+	}
+
+	return db;
+}
+
+/**
+ * The store of a project, on a handle that the caller opens and closes. Each call of a write and each read through the
+ * store itself, in the context of a write of this store, fails at once: the handle would queue it behind that write,
+ * and it would never settle. Calls from other contexts wait for the write.
+ */
 export class ProjectStore extends StoreReader {
+	readonly #db: SqliteDatabase;
+	/** Marks the context of a write of this store. */
+	readonly #writing = new AsyncLocalStorage<true>();
 	readonly #listeners = new Set<StoreListener>();
 	/** How many `writeAcross` calls run now. */
 	#across = 0;
 	/** The changes of the writes that commit while a `writeAcross` runs, which its listeners get after it. */
 	#deferred: StoreChange[] = [];
 
-	/**
-	 * Opens the file `file`, default `project.sqlite`, in the directory `dir`, and creates its tables when they are not
-	 * there. A lock that another process holds makes a write wait up to `timeout` ms: node:sqlite waits synchronously, so
-	 * the wait stops the event loop.
-	 */
-	static open(dir: string, timeout: number, file = PROJECT_STORE_FILE): ProjectStore {
-		const db = new DatabaseSync(join(dir, file), { timeout });
+	private constructor(db: SqliteDatabase) {
+		super(db);
+		this.#db = db;
+	}
 
-		try {
-			db.exec("PRAGMA journal_mode = WAL");
-			db.exec("PRAGMA foreign_keys = ON");
-			db.exec(SCHEMA);
-			addRuleWords(db);
-			addParleyContext(db);
-		} catch (error) {
-			db.close();
-			throw error;
-		}
+	/** Gives the store on the handle `db`, and creates its tables when they are not there. */
+	static async open(db: SqliteDatabase): Promise<ProjectStore> {
+		await db.exec(SCHEMA);
+		await addRuleWords(db);
+		await addParleyContext(db);
 
 		return new ProjectStore(db);
 	}
 
+	protected override get executor(): SqliteExecutor {
+		this.#refuseInWrite();
+
+		return this.#db;
+	}
+
 	/**
-	 * Runs `fn`, which must be synchronous, in one transaction, and gives its result. A throw of `fn` rolls the
-	 * transaction back. After the commit, each listener gets the changes of the write, when there are any. A write
-	 * inside a write fails.
+	 * Runs `fn` in one transaction, and gives its result. A failure of `fn` rolls the transaction back. After the commit,
+	 * each listener gets the changes of the write, when there are any. A write inside a write fails.
 	 */
-	write<T>(fn: (tx: StoreTx) => T): T {
-		const tx = new StoreTx(this.db);
-		this.#begin();
-		const [result, changes] = this.#end(() => [fn(tx), tx.changes()] as const);
+	async write<T>(fn: (tx: StoreTx) => Promise<T>): Promise<T> {
+		const [result, changes] = await this.#run(fn);
 
 		if (this.#across > 0) this.#deferred.push(...changes);
 		else this.#tell(changes);
@@ -625,61 +689,41 @@ export class ProjectStore extends StoreReader {
 
 	/**
 	 * Runs `fn` in one transaction, and gives its result. It commits once `fn` settles, and rolls back when `fn` fails. It
-	 * tells no listener. A write while it runs fails.
+	 * tells no listener. A write inside it fails.
 	 */
 	async transaction<T>(fn: (tx: StoreTx) => Promise<T>): Promise<T> {
-		const tx = new StoreTx(this.db);
-		this.#begin();
+		const [result] = await this.#run(fn);
 
-		try {
-			const result = await fn(tx);
-			this.db.exec("COMMIT");
-
-			return result;
-		} catch (error) {
-			this.#rollback();
-			throw error;
-		}
+		return result;
 	}
 
-	/** Closes the store. A second close does nothing. */
-	close(): void {
-		this.#listeners.clear();
+	/** Runs `fn` in one transaction of the handle, in the context of a write, and gives its result and its changes. */
+	async #run<T>(fn: (tx: StoreTx) => Promise<T>): Promise<readonly [T, StoreChange[]]> {
+		this.#refuseInWrite();
 
-		if (this.db.isOpen) this.db.close();
+		return this.#db.transaction((handle) =>
+			this.#writing.run(true, async () => {
+				const tx = new StoreTx(handle);
+				const result = await fn(tx);
+
+				return [result, tx.changes()] as const;
+			}),
+		);
+	}
+
+	#refuseInWrite(): void {
+		if (this.#writing.getStore() !== undefined) throw new Error(WRITE_IN_PROGRESS);
 	}
 
 	/** Gives `changes` to each listener, when there are any. */
 	#tell(changes: readonly StoreChange[]): void {
 		if (changes.length > 0) for (const listener of this.#listeners) listener(changes);
 	}
-
-	#begin(): void {
-		if (this.db.isTransaction) throw new Error("A write of the project store is in progress");
-		this.db.exec("BEGIN IMMEDIATE");
-	}
-
-	/** Ends the transaction that `#begin` opened: commits when `fn` gives its result, and rolls back when it throws. */
-	#end<T>(fn: () => T): T {
-		try {
-			const result = fn();
-			this.db.exec("COMMIT");
-
-			return result;
-		} catch (error) {
-			this.#rollback();
-			throw error;
-		}
-	}
-
-	#rollback(): void {
-		if (this.db.isTransaction) this.db.exec("ROLLBACK");
-	}
 }
 
 /** Fails when `author` is a person that the store does not have. */
-export function knownAuthor(reader: StoreReader, author: Author): void {
-	if (author !== "user") reader.person(author);
+export async function knownAuthor(reader: StoreReader, author: Author): Promise<void> {
+	if (author !== "user") await reader.person(author);
 }
 
 /** `message` with no `changed`, as a reply gives it. */
@@ -691,13 +735,13 @@ export function replyMessage(message: FileMessage): Message {
 
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 
-function messageValues(message: DistributiveOmit<FileMessage, "id">): SQLInputValue[] {
+function messageValues(message: DistributiveOmit<FileMessage, "id">): SqliteValue[] {
 	const { thread, from, direction, state, at, text, by, changed } = message;
 
 	return [thread, personOf(from), direction, state, at, text, by, changed?.at ?? null, changed?.by ?? null];
 }
 
-function ruleValues(rule: Omit<Rule, "id">): SQLInputValue[] {
+function ruleValues(rule: Omit<Rule, "id">): SqliteValue[] {
 	const { name, kind, value, status, saidBy, source, thread, words, replaces, at, by } = rule;
 
 	return [
@@ -716,20 +760,20 @@ function ruleValues(rule: Omit<Rule, "id">): SQLInputValue[] {
 }
 
 /** Adds the column `words` to the table `rule` of a store that was created before it. */
-function addRuleWords(db: DatabaseSync): void {
-	const columns = db.prepare("SELECT name FROM pragma_table_info('rule')").all();
+async function addRuleWords(db: SqliteExecutor): Promise<void> {
+	const columns = await db.all<{ name: SqliteValue }>("SELECT name FROM pragma_table_info('rule')");
 
-	if (!columns.some((column) => column.name === "words")) db.exec("ALTER TABLE rule ADD COLUMN words TEXT");
+	if (!columns.some((column) => column.name === "words")) await db.exec("ALTER TABLE rule ADD COLUMN words TEXT");
 }
 
 /** Adds the column `context` to the table `parley` of a store that was created before it. */
-function addParleyContext(db: DatabaseSync): void {
-	const columns = db.prepare("SELECT name FROM pragma_table_info('parley')").all();
+async function addParleyContext(db: SqliteExecutor): Promise<void> {
+	const columns = await db.all<{ name: SqliteValue }>("SELECT name FROM pragma_table_info('parley')");
 
-	if (!columns.some((column) => column.name === "context")) db.exec("ALTER TABLE parley ADD COLUMN context TEXT");
+	if (!columns.some((column) => column.name === "context")) await db.exec("ALTER TABLE parley ADD COLUMN context TEXT");
 }
 
-function parleyValues(parley: NewParley): SQLInputValue[] {
+function parleyValues(parley: NewParley): SqliteValue[] {
 	const { slug, title, goal, evidence, design_sense, status, at, by, context } = parley;
 
 	return [
@@ -745,7 +789,7 @@ function parleyValues(parley: NewParley): SQLInputValue[] {
 	];
 }
 
-function itemValues(item: NewItem): SQLInputValue[] {
+function itemValues(item: NewItem): SqliteValue[] {
 	return [item.title, item.text ?? null, item.state, item.at, item.by];
 }
 
@@ -766,6 +810,6 @@ function unknown(name: string, id: number | string): never {
 	throw new Error(`Unknown ${name}: ${id}`);
 }
 
-function withoutNulls(row: Record<string, SQLOutputValue>): Record<string, SQLOutputValue> {
+function withoutNulls(row: Record<string, SqliteValue>): Record<string, SqliteValue> {
 	return Object.fromEntries(Object.entries(row).filter(([, value]) => value !== null));
 }

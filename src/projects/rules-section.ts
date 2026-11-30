@@ -10,6 +10,6 @@ import type { StoreReader } from "./project-store.ts";
 export function rulesExtension(store: () => Pick<StoreReader, "rules">): Extension {
 	return defineExtension({
 		name: "harness-rules",
-		sections: [section(RULES_SECTION, () => rulesSection(store().rules({ status: "decided" })))],
+		sections: [section(RULES_SECTION, async () => rulesSection(await store().rules({ status: "decided" })))],
 	});
 }

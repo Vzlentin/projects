@@ -16,7 +16,7 @@ import {
 import { Value } from "typebox/value";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vite-plus/test";
 import { LabelMove } from "../src/projects/label-migration.ts";
-import { PROJECT_STORE_FILE, ProjectStore } from "../src/projects/project-store.ts";
+import { openProjectDatabase, PROJECT_STORE_FILE, ProjectStore } from "../src/projects/project-store.ts";
 import { type Edge, ItemList, StagedItem } from "../src/protocol/item.ts";
 import {
 	createHost,
@@ -129,13 +129,13 @@ function sleep(ms: number): Promise<void> {
 /**
  * Adds `edge` to the project store of `project`, while no host runs.
  */
-function addEdge(project: string, edge: Edge): void {
-	const store = ProjectStore.open(statePaths(project).dir, 0);
+async function addEdge(project: string, edge: Edge): Promise<void> {
+	const db = await openProjectDatabase(statePaths(project).dir, 0);
 
 	try {
-		store.write((tx) => tx.addEdge(edge));
+		await (await ProjectStore.open(db)).write((tx) => tx.addEdge(edge));
 	} finally {
-		store.close();
+		await db.close();
 	}
 }
 
@@ -403,7 +403,7 @@ describe("the move of the todos of the project to items", { timeout: 60_000 }, (
 				await tx.retireDoc(LabelMove);
 			}, BACKGROUND_CONTEXT);
 
-			addEdge(LABELS_PROJECT, { from: agent, kind: "serves", to: `item:${item}`, at: 1, by: "old" });
+			await addEdge(LABELS_PROJECT, { from: agent, kind: "serves", to: `item:${item}`, at: 1, by: "old" });
 
 			await store.commit(async (tx) => {
 				Object.assign(await tx.doc(ChildrenV6), { children, requests: state.requests });
@@ -442,7 +442,7 @@ describe("the move of the todos of the project to items", { timeout: 60_000 }, (
 			// After the move, a start reads no edge: an edge of a child that comes later stays, with no label.
 			const agent = `agent:${(await after.snapshot(ChildRecords, BACKGROUND_CONTEXT))?.children[byParley]?.conversationId}`;
 
-			addEdge(LABELS_PROJECT, { from: agent, kind: "serves", to: `item:${item}`, at: 2, by: "late" });
+			await addEdge(LABELS_PROJECT, { from: agent, kind: "serves", to: `item:${item}`, at: 2, by: "late" });
 		} finally {
 			await after.close(BACKGROUND_CONTEXT);
 		}

@@ -63,7 +63,7 @@ async function readInputs(host: StageHost): Promise<StageInputs> {
 		host.liveWorkers(),
 	]);
 
-	return { parleys: host.store.parleys(), asks, tasks, workers };
+	return { parleys: await host.store.parleys(), asks, tasks, workers };
 }
 
 /**

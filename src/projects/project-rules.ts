@@ -12,17 +12,17 @@ import { knownAuthor, type StoreTx } from "./project-store.ts";
  * it. A new rule can name with `replaces` the rule that it replaces, which the decide of the new rule retires. Only an
  * open rule changes.
  */
-export function setRule(tx: StoreTx, change: RuleSet, by: string): Rule {
+export async function setRule(tx: StoreTx, change: RuleSet, by: string): Promise<Rule> {
 	if (change.id !== undefined && change.replaces !== undefined) {
 		throw new Error("A change of a rule cannot replace a rule: set replaces on a new rule");
 	}
 
 	const said =
 		change.words === undefined
-			? { saidBy: change.saidBy, source: change.source, thread: tx.message(change.source).thread }
+			? { saidBy: change.saidBy, source: change.source, thread: (await tx.message(change.source)).thread }
 			: { saidBy: change.saidBy, words: change.words };
 
-	knownAuthor(tx, said.saidBy);
+	await knownAuthor(tx, said.saidBy);
 	const at = Date.now();
 	let rule: Rule;
 
@@ -37,20 +37,20 @@ export function setRule(tx: StoreTx, change: RuleSet, by: string): Rule {
 			by,
 		};
 
-		if (change.replaces !== undefined) added.replaces = tx.rule(change.replaces).id;
-		rule = tx.addRule(added);
+		if (change.replaces !== undefined) added.replaces = (await tx.rule(change.replaces)).id;
+		rule = await tx.addRule(added);
 	} else {
-		rule = tx.rule(change.id);
+		rule = await tx.rule(change.id);
 		mustBeOpen(rule);
 		setRuleText(rule, change);
 		delete rule.source;
 		delete rule.thread;
 		delete rule.words;
 		Object.assign(rule, { ...said, at, by });
-		tx.putRule(rule);
+		await tx.putRule(rule);
 	}
 
-	if (said.words !== undefined) decideRule(tx, rule, at, by);
+	if (said.words !== undefined) await decideRule(tx, rule, at, by);
 
 	return rule;
 }
@@ -59,13 +59,14 @@ export function setRule(tx: StoreTx, change: RuleSet, by: string): Rule {
  * Puts the open rule `rule` in effect at `at` for the caller `by`, and retires the rule that it replaces when that rule
  * is there and not retired.
  */
-function decideRule(tx: StoreTx, rule: Rule, at: number, by: string): void {
+async function decideRule(tx: StoreTx, rule: Rule, at: number, by: string): Promise<void> {
 	mustBeOpen(rule);
-	const replaced = rule.replaces === undefined ? undefined : tx.findRule(rule.replaces);
+	const replaced = rule.replaces === undefined ? undefined : await tx.findRule(rule.replaces);
 
-	if (replaced !== undefined && replaced.status !== "retired") tx.putRule({ ...replaced, status: "retired", at, by });
+	if (replaced !== undefined && replaced.status !== "retired")
+		await tx.putRule({ ...replaced, status: "retired", at, by });
 	Object.assign(rule, { status: "decided", at, by });
-	tx.putRule(rule);
+	await tx.putRule(rule);
 }
 
 /** Fails when `rule` is not open. */
@@ -88,27 +89,27 @@ function setRuleText(rule: Rule, text: Partial<Pick<Rule, "name" | "kind" | "val
  * rule. An edit changes the text of a rule in any status, and makes the user its author with no source, no
  * thread and no words. A create adds a decided rule of the user. A delete removes the rule; its ID is never given again.
  */
-export function changeRule(tx: StoreTx, change: RuleUserChange, by: string): Rule {
+export async function changeRule(tx: StoreTx, change: RuleUserChange, by: string): Promise<Rule> {
 	const at = Date.now();
 
 	if (change.action === "create") {
 		const { name, kind, value } = change;
 
-		return tx.addRule({ name, kind, value, status: "decided", saidBy: "user", at, by });
+		return await tx.addRule({ name, kind, value, status: "decided", saidBy: "user", at, by });
 	}
 
-	const rule = tx.rule(change.id);
+	const rule = await tx.rule(change.id);
 
 	switch (change.action) {
 		case "decide":
-			decideRule(tx, rule, at, by);
+			await decideRule(tx, rule, at, by);
 
 			return rule;
 
 		case "retire":
 			if (rule.status === "retired") throw new Error(`Rule ${rule.id} is retired`);
 			Object.assign(rule, { status: "retired", at, by });
-			tx.putRule(rule);
+			await tx.putRule(rule);
 
 			return rule;
 		case "edit":
@@ -117,11 +118,11 @@ export function changeRule(tx: StoreTx, change: RuleUserChange, by: string): Rul
 			delete rule.source;
 			delete rule.thread;
 			delete rule.words;
-			tx.putRule(rule);
+			await tx.putRule(rule);
 
 			return rule;
 		case "delete":
-			tx.removeRule(rule.id);
+			await tx.removeRule(rule.id);
 
 			return rule;
 	}
@@ -131,11 +132,11 @@ export function changeRule(tx: StoreTx, change: RuleUserChange, by: string): Rul
  * Lets a delete remove the message `id`: a rule that is not retired and has it as its source fails the delete, and a
  * retired rule with it as its source loses its source and its thread.
  */
-export function releaseSource(tx: StoreTx, id: number): void {
-	const named = tx.rulesWithSource(id);
+export async function releaseSource(tx: StoreTx, id: number): Promise<void> {
+	const named = await tx.rulesWithSource(id);
 	const live = named.find((rule) => rule.status !== "retired");
 
 	if (live !== undefined) throw new Error(`Message ${id} is the source of rule ${live.id}`);
 
-	for (const { source: _, thread: __, ...rule } of named) tx.putRule(rule);
+	for (const { source: _, thread: __, ...rule } of named) await tx.putRule(rule);
 }

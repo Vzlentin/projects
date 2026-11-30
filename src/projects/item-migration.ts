@@ -21,7 +21,7 @@ export async function migrateTodos(
 	todos: EntryTodos,
 	root: ConversationId,
 ): Promise<void> {
-	if (store.lastItem() !== undefined) return;
+	if ((await store.lastItem()) !== undefined) return;
 	// A read of a list in a commit creates a missing list, so the commit reads only a list that exists.
 	const hasList = await todos.has(harness, root, context);
 
@@ -30,6 +30,6 @@ export async function migrateTodos(
 		const list = hasList ? await todos.draft(tx, root) : { todos: [] };
 		const moved = moveTodos(list.todos, at);
 		list.todos = moved.todos;
-		store.write((stx) => stx.loadItems(moved.items, moved.last));
+		await store.write((stx) => stx.loadItems(moved.items, moved.last));
 	}, context);
 }

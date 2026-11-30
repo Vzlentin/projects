@@ -17,11 +17,11 @@ export type WorkState = { readonly state: "open" } | { readonly state: "ended" |
 export type WorkReader = Pick<StoreReader, "findParleyBySlug" | "findItem">;
 
 /** The state of the work of a label from the value of the label. */
-type ReadWork = (reader: WorkReader, value: string) => WorkState;
+type ReadWork = (reader: WorkReader, value: string) => Promise<WorkState>;
 
 /** A parley of the store is open while it is open or a contract. */
-const parleyState: ReadWork = (reader, slug) => {
-	const parley = reader.findParleyBySlug(slug);
+const parleyState: ReadWork = async (reader, slug) => {
+	const parley = await reader.findParleyBySlug(slug);
 
 	if (parley === undefined) return { state: "unknown", reason: `Unknown parley: ${slug}` };
 
@@ -33,9 +33,9 @@ const parleyState: ReadWork = (reader, slug) => {
 };
 
 /** An item of the store, by its ID in the value, is open while its state is `open`. */
-const itemState: ReadWork = (reader, value) => {
+const itemState: ReadWork = async (reader, value) => {
 	const id = Number(value);
-	const item = Value.Check(LocalId, id) && String(id) === value ? reader.findItem(id) : undefined;
+	const item = Value.Check(LocalId, id) && String(id) === value ? await reader.findItem(id) : undefined;
 
 	if (item === undefined) return { state: "unknown", reason: `Unknown item: ${value}` };
 
@@ -52,7 +52,7 @@ const WORK: ReadonlyMap<string, ReadWork> = new Map([
 ]);
 
 /** The state of the work of `label`, or nothing for a label of a kind that is not work of the project. */
-export function workState(reader: WorkReader, label: string): WorkState | undefined {
+export async function workState(reader: WorkReader, label: string): Promise<WorkState | undefined> {
 	const { kind, value } = refParts(label);
 
 	return WORK.get(kind)?.(reader, value);
@@ -64,7 +64,7 @@ export function workState(reader: WorkReader, label: string): WorkState | undefi
  */
 export function workLabelChecks(reader: () => WorkReader): { kind: string; check: LabelCheck }[] {
 	const check: LabelCheck = async (label) => {
-		const work = workState(reader(), label);
+		const work = await workState(reader(), label);
 
 		if (work !== undefined && work.state !== "open") throw new Error(work.reason);
 	};

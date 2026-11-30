@@ -74,18 +74,18 @@ async function roundIn(
 ): Promise<AskWrite> {
 	const current = await asks.inCommit(tx);
 	const at = Date.now();
-	const { frame, replaced, added } = splitRound(store, current, round);
+	const { frame, replaced, added } = await splitRound(store, current, round);
 
 	for (const { ask, input } of replaced) await asks.replace(tx, ask.id, input, by, at);
 
 	const parley =
 		frame === undefined
 			? undefined
-			: store.write((stx) => {
-					const framed = frameParley(stx, frame, { at, by, reframe: round.asks.length === 0 });
+			: await store.write(async (stx) => {
+					const framed = await frameParley(stx, frame, { at, by, reframe: round.asks.length === 0 });
 
 					if (round.item !== undefined) {
-						writeEdge(stx, { from: `parley:${framed.slug}`, kind: "shapes", to: `item:${round.item}` }, by);
+						await writeEdge(stx, { from: `parley:${framed.slug}`, kind: "shapes", to: `item:${round.item}` }, by);
 					}
 
 					return framed;
@@ -127,10 +127,14 @@ export async function writeAnswers(
 	const readBacks = new Set<number>();
 	const confirms = new Set<number>();
 
-	const byId = answers.map((input) => {
-		const ask = resolveAsk(parleys, asks, input);
+	const answeredParleys = new Map<number, Parley>();
 
-		if (ask.parley !== undefined) openParley(parleys.parley(ask.parley.id));
+	const byId = [];
+
+	for (const input of answers) {
+		const ask = await resolveAsk(parleys, asks, input);
+
+		if (ask.parley !== undefined) answeredParleys.set(ask.parley.id, openParley(await parleys.parley(ask.parley.id)));
 
 		if (ask.parley !== undefined && isReadBack(ask)) {
 			confirms.add(ask.id);
@@ -139,16 +143,17 @@ export async function writeAnswers(
 		}
 
 		const { slug: _slug, n: _n, ...answer } = input;
-
-		return { ...answer, id: ask.id };
-	});
+		byId.push({ ...answer, id: ask.id });
+	}
 
 	const written = await store.answer(tx, byId, confirms, by, author, root, (answered) =>
-		groupAnswers(parleys, asks, answered),
+		groupAnswers(answeredParleys, asks, answered),
 	);
 
-	for (const id of readBacks) {
-		const signed = signContract(parleys.parley(id), asks, by, Date.now());
+	for (const parley of answeredParleys.values()) {
+		if (!readBacks.has(parley.id)) continue;
+
+		const signed = signContract(parley, asks, by, Date.now());
 
 		if ("refusal" in signed) throw new Error(signed.refusal);
 	}
@@ -167,9 +172,9 @@ export async function dropAskRef(
 	ref: AskRef,
 	by: string,
 ): Promise<AskWrite> {
-	const ask = resolveAsk(parleys, await asks.inCommit(tx), ref);
+	const ask = await resolveAsk(parleys, await asks.inCommit(tx), ref);
 
-	if (ask.parley !== undefined) openParley(parleys.parley(ask.parley.id));
+	if (ask.parley !== undefined) openParley(await parleys.parley(ask.parley.id));
 	const dropped = await asks.drop(tx, ask.id, by);
 
 	return writeReply(tx, parleys, asks, parleyIds([dropped]), [dropped]);
@@ -187,7 +192,7 @@ export async function noteAskRef(
 	note: string,
 	by: string,
 ): Promise<Ask> {
-	const ask = resolveAsk(parleys, await asks.inCommit(tx), ref);
+	const ask = await resolveAsk(parleys, await asks.inCommit(tx), ref);
 
 	return asks.note(tx, ask.id, note, by);
 }
@@ -204,7 +209,7 @@ export async function takeParley(
 	slug: string,
 	by: string,
 ): Promise<ParleyAsks> {
-	const parley = parleys.parleyBySlug(slug);
+	const parley = await parleys.parleyBySlug(slug);
 
 	if (parley.status !== "contract") openParley(parley);
 	const ids = parleyAsks(await store.inCommit(tx), parley.id).map((ask) => ask.id);
@@ -232,7 +237,7 @@ export async function endParley(
 ): Promise<Parley> {
 	return store.writeAcross(() =>
 		harness.commit(async (tx) => {
-			const parley = store.parleyBySlug(slug);
+			const parley = await store.parleyBySlug(slug);
 
 			if (parley.status === "open") {
 				if (status !== "dropped") throw new Error(`Parley ${slug} is open: it ends only as dropped`);
@@ -242,15 +247,15 @@ export async function endParley(
 
 				const sense = parley.design_sense ?? DROPPED_OPEN;
 
-				return store.write((stx) => endContract(stx, { ...parley, design_sense: sense }, status, by));
+				return await store.write(async (stx) => endContract(stx, { ...parley, design_sense: sense }, status, by));
 			}
 
 			if (parley.status !== "contract") {
 				throw new Error(`Parley ${slug} is ${parley.status}: only an open parley or a contract ends`);
 			}
 
-			return store.write((stx) => {
-				closedWork(stx, parley.slug);
+			return await store.write(async (stx) => {
+				await closedWork(stx, parley.slug);
 
 				return endContract(stx, parley, status, by);
 			});
@@ -259,10 +264,8 @@ export async function endParley(
 }
 
 /** Fails when the contract `slug` shapes an open item in `tx`. */
-function closedWork(tx: StoreTx, slug: string): void {
-	const open = contractItems(tx, slug)
-		.filter((item) => item.state === "open")
-		.map((item) => item.id);
+async function closedWork(tx: StoreTx, slug: string): Promise<void> {
+	const open = (await contractItems(tx, slug)).filter((item) => item.state === "open").map((item) => item.id);
 
 	if (open.length > 0) {
 		throw new Error(`Parley ${slug} shapes open items ${open.join(", ")}: close them, and the contract ends`);
@@ -277,7 +280,7 @@ export async function readAsk(
 	ref: AskRef,
 	context: Context,
 ): Promise<Ask> {
-	return resolveAsk(parleys, (await asks.read(reader, context)).asks, ref);
+	return await resolveAsk(parleys, (await asks.read(reader, context)).asks, ref);
 }
 
 /** The parley `slug` and its asks in `asks`, in the order of their numbers. */
@@ -288,7 +291,7 @@ export async function readParley(
 	slug: string,
 	context: Context,
 ): Promise<ParleyAsks> {
-	const parley = parleys.parleyBySlug(slug);
+	const parley = await parleys.parleyBySlug(slug);
 
 	return { parley, asks: parleyAsks((await asks.read(reader, context)).asks, parley.id) };
 }
@@ -316,8 +319,8 @@ export function parleyReaction({ harness, store, asks: askStore, warn }: ParleyR
 		const refusal = await harness.commit(async (tx) => {
 			const asks = await askStore.inCommit(tx);
 
-			return store.write((stx) => {
-				const parley = stx.findParley(id);
+			return await store.write(async (stx) => {
+				const parley = await stx.findParley(id);
 
 				if (parley?.status !== "open") return undefined;
 				const current = asks.find((found) => found.id === ask.id);
@@ -326,8 +329,8 @@ export function parleyReaction({ harness, store, asks: askStore, warn }: ParleyR
 				const signed = signContract(parley, asks, current.by, Date.now());
 
 				if ("refusal" in signed) return signed.refusal;
-				stx.putParley(signed.contract);
-				itemForContract(stx, signed.contract, current.by);
+				await stx.putParley(signed.contract);
+				await itemForContract(stx, signed.contract, current.by);
 
 				return undefined;
 			});
@@ -361,7 +364,11 @@ function signContract(
  * The deliveries of the answered asks `answered`, in their order: one for each asker and parley, with the text of the
  * parley in `parleys` and `asks`, and one for each ask with no parley.
  */
-function groupAnswers(parleys: StoreReader, asks: readonly Ask[], answered: readonly Ask[]): AnswerGroup[] {
+function groupAnswers(
+	parleys: ReadonlyMap<number, Parley>,
+	asks: readonly Ask[],
+	answered: readonly Ask[],
+): AnswerGroup[] {
 	const groups: AnswerGroup[] = [];
 	const byParley = new Map<string, number[]>();
 
@@ -379,7 +386,9 @@ function groupAnswers(parleys: StoreReader, asks: readonly Ask[], answered: read
 			continue;
 		}
 
-		const parley = parleys.parley(ask.parley.id);
+		const parley = parleys.get(ask.parley.id);
+
+		if (parley === undefined) throw new Error(`Unknown parley: ${ask.parley.id}`);
 		const text = parleyText({ parley, asks: parleyAsks(asks, parley.id) });
 		const ids = [ask.id];
 		byParley.set(key, ids);
@@ -403,8 +412,12 @@ async function writeReply(
 	const asks = await store.inCommit(tx);
 	const changed = [...new Set(ids)].sort((a, b) => a - b);
 
+	const replies: ParleyAsks[] = [];
+
+	for (const id of changed) replies.push({ parley: await parleys.parley(id), asks: parleyAsks(asks, id) });
+
 	return {
-		parleys: changed.map((id) => ({ parley: parleys.parley(id), asks: parleyAsks(asks, id) })),
+		parleys: replies,
 		asks: written.filter((ask) => ask.parley === undefined),
 	};
 }
@@ -425,13 +438,13 @@ function framedFields(parley: Omit<OpenParley, "id">): readonly unknown[] {
  * new slug makes the parley, and a known slug must name an open parley and change its title, goal, context, evidence or
  * design sense.
  */
-function frameParley(
+async function frameParley(
 	tx: StoreTx,
 	frame: RoundFrame,
 	{ at, by, reframe }: { readonly at: number; readonly by: string; readonly reframe: boolean },
-): OpenParley {
+): Promise<OpenParley> {
 	const { slug } = frame;
-	const existing = tx.findParleyBySlug(slug);
+	const existing = await tx.findParleyBySlug(slug);
 	const unchanged = `A round with no asks must change the title, goal, context, evidence or design sense of the open parley ${slug}`;
 
 	if (reframe && existing !== undefined && existing.status !== "open") throw new Error(unchanged);
@@ -457,8 +470,8 @@ function frameParley(
 		throw new Error(unchanged);
 	}
 
-	if (found === undefined) return { ...parley, id: tx.addParley(parley).id };
-	tx.putParley({ ...parley, id: found.id });
+	if (found === undefined) return { ...parley, id: (await tx.addParley(parley)).id };
+	await tx.putParley({ ...parley, id: found.id });
 
 	return { ...parley, id: found.id };
 }
@@ -479,7 +492,7 @@ type Replace = { readonly ask: Ask; readonly input: AskInput };
  * context of the frame is a text, each entry with options has a view, and each replace has a parley, which is open, and
  * an ask there, open, and replaced once.
  */
-function splitRound(parleys: Pick<StoreReader, "parleyBySlug">, asks: readonly Ask[], round: AskRound) {
+async function splitRound(parleys: Pick<StoreReader, "parleyBySlug">, asks: readonly Ask[], round: AskRound) {
 	const frame: RoundFrame | undefined =
 		round.parley === undefined || Value.Check(RoundContext, round.parley) ? round.parley : invalidContext();
 
@@ -500,8 +513,8 @@ function splitRound(parleys: Pick<StoreReader, "parleyBySlug">, asks: readonly A
 
 		if (round.parley === undefined) throw new Error("A round that replaces an ask needs a parley");
 		const { slug } = round.parley;
-		openParley(parleys.parleyBySlug(slug));
-		const ask = resolveAsk(parleys, asks, { slug, n });
+		openParley(await parleys.parleyBySlug(slug));
+		const ask = await resolveAsk(parleys, asks, { slug, n });
 
 		if (ask.state !== "open") throw new Error(`${slug} ask ${n} is ${ask.state}: only an open ask is replaced`);
 
@@ -523,9 +536,13 @@ function invalidEntry(): never {
 }
 
 /** The ask of `ref` in `asks`: the ask of its ID, or the ask of its number in its parley of `parleys`. */
-function resolveAsk<T extends Ask>(parleys: Pick<StoreReader, "parleyBySlug">, asks: readonly T[], ref: AskRef): T {
+async function resolveAsk<T extends Ask>(
+	parleys: Pick<StoreReader, "parleyBySlug">,
+	asks: readonly T[],
+	ref: AskRef,
+): Promise<T> {
 	if (ref.id !== undefined) return knownAsk(asks, ref.id);
-	const parley = parleys.parleyBySlug(ref.slug);
+	const parley = await parleys.parleyBySlug(ref.slug);
 	const ask = asks.find((found) => found.parley?.id === parley.id && found.parley.n === ref.n);
 
 	if (ask === undefined) throw new Error(`Parley ${parley.slug} has no ask ${ref.n}`);

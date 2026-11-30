@@ -7,6 +7,7 @@
  * ended.
  */
 import { copyJson, type JsonValue } from "@earendil-works/chord/json";
+import type { SqliteDatabase } from "@earendil-works/chord/sqlite";
 import type { Entry, EntryLine, EntryOpen, EntryOptions, EntryRequest } from "@vzlentin/harness/entry-api";
 import { memoryDir } from "@vzlentin/harness/hosts";
 import { type TSchema, Type } from "typebox";
@@ -20,7 +21,7 @@ import { itemReports } from "./item-reports.ts";
 import { migrateLabels } from "./label-migration.ts";
 import { Compressor, type HostMemory, memoryExtension } from "./memory.ts";
 import { parleyReaction } from "./parleys.ts";
-import { ProjectStore } from "./project-store.ts";
+import { openProjectDatabase, ProjectStore } from "./project-store.ts";
 import { serveProjectWatch } from "./project-watch.ts";
 import { type HandledRequest, handleProject, projectAsk, type ProjectsHost } from "./requests.ts";
 import { rulesExtension } from "./rules-section.ts";
@@ -59,6 +60,8 @@ export default function projects(options: EntryOptions): Entry {
 	const compressor = new Compressor({ settings, models: place.models, warn });
 	const memory: HostMemory = { compressor, dir: () => memoryDir(options.host, options.cwd) };
 	let opened: Opened | undefined;
+	// The handle of `project.sqlite`, which the entry opens and closes.
+	let projectDb: SqliteDatabase | undefined;
 
 	const host = (): ProjectsHost => {
 		if (opened === undefined) throw new Error("The host is not open yet");
@@ -102,23 +105,26 @@ export default function projects(options: EntryOptions): Entry {
 		// work that ended, such as one that a message resumed, stops at each start.
 		open: async (entry) => {
 			// The host is the only writer, so a write never waits for a lock.
-			const store = ProjectStore.open(options.stateDir, 0);
+			const db = await openProjectDatabase(options.stateDir, 0);
 
 			try {
+				const store = await ProjectStore.open(db);
 				await migrateTodos(entry.harness, store, options.todos, entry.root.id);
 				await migrateLabels(entry.harness, store, options.labelChild);
 				opened = { ...entry, store };
 			} catch (error) {
-				store.close();
+				await db.close();
 				throw error;
 			}
+
+			projectDb = db;
 
 			await stopEndedWork(host());
 		},
 		busy: () => compressor.running > 0,
 		close: async () => {
 			await compressor.close();
-			opened?.store.close();
+			await projectDb?.close();
 		},
 	};
 }

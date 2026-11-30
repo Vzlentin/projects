@@ -63,10 +63,13 @@ export async function readItemWorkers(host: ItemWorkersHost, id: number): Promis
  * The item `id`, in any state, with its edges and then the `needs` edges that go to it from other items, in the ID order
  * of those items. Only the item that needs another stores the edge.
  */
-export function readItemBothWays(store: Pick<StoreReader, "item" | "incomingNeeds">, id: number): WorkItem {
-	const item = store.item(id);
+export async function readItemBothWays(
+	store: Pick<StoreReader, "item" | "incomingNeeds">,
+	id: number,
+): Promise<WorkItem> {
+	const item = await store.item(id);
 
-	return { ...item, edges: [...item.edges, ...store.incomingNeeds(id)] };
+	return { ...item, edges: [...item.edges, ...(await store.incomingNeeds(id))] };
 }
 
 /** The other ends of the `serves` and `shapes` edges of an item, without their kinds, in the order of the edges. */
@@ -93,10 +96,10 @@ export function itemEnds(item: Readonly<WorkItem>): ItemEnds {
 }
 
 /** Adds an open item with no edge for the caller `by`, with the next ID, and gives it. */
-export function addItem(tx: StoreTx, input: ItemAdd, by: string): WorkItem {
+export async function addItem(tx: StoreTx, input: ItemAdd, by: string): Promise<WorkItem> {
 	const item = { title: input.title, state: "open", at: Date.now(), by } as const;
 
-	return tx.addItem(input.text === undefined ? item : { ...item, text: input.text });
+	return await tx.addItem(input.text === undefined ? item : { ...item, text: input.text });
 }
 
 /** The item that a change wrote, and the slugs of the contracts that the change ended. */
@@ -111,17 +114,17 @@ export type LandedCommits = { readonly done: readonly number[]; readonly ended: 
  * item, is live. A change to `done` or `dropped` ends each contract that shapes the item and no open item: `done` when
  * one item that it shapes is done, else `dropped`.
  */
-export function setItem(tx: StoreTx, change: ItemSet, by: string, workers: ItemWorkers): ItemChange {
-	const item = tx.item(change.id);
+export async function setItem(tx: StoreTx, change: ItemSet, by: string, workers: ItemWorkers): Promise<ItemChange> {
+	const item = await tx.item(change.id);
 
 	if (change.state === "done") refuseLiveRun(item, workers);
 
 	if (change.title !== undefined) item.title = change.title;
 
 	if (change.text !== undefined) item.text = change.text;
-	const ended = changeItem(tx, item, change.state, by);
+	const ended = await changeItem(tx, item, change.state, by);
 
-	return { item: tx.item(item.id), ended };
+	return { item: await tx.item(item.id), ended };
 }
 
 /**
@@ -131,7 +134,12 @@ export function setItem(tx: StoreTx, change: ItemSet, by: string, workers: ItemW
  * reporter is such a task. It gives the IDs of the items that it set `done`, and the slugs of the contracts that it
  * ended. With no commit reference, it changes nothing.
  */
-export function landCommits(tx: StoreTx, ids: readonly number[], refs: readonly string[], by: string): LandedCommits {
+export async function landCommits(
+	tx: StoreTx,
+	ids: readonly number[],
+	refs: readonly string[],
+	by: string,
+): Promise<LandedCommits> {
 	const commits = refs.filter((ref) => Value.Check(CommitRef, ref));
 	const done: number[] = [];
 	const ended: string[] = [];
@@ -139,11 +147,11 @@ export function landCommits(tx: StoreTx, ids: readonly number[], refs: readonly 
 	if (commits.length === 0) return { done, ended };
 
 	for (const id of ids) {
-		for (const commit of commits) writeEdge(tx, { from: `item:${id}`, kind: "landed", to: commit }, by);
-		const item = tx.item(id);
+		for (const commit of commits) await writeEdge(tx, { from: `item:${id}`, kind: "landed", to: commit }, by);
+		const item = await tx.item(id);
 
 		if (item.state !== "open") continue;
-		ended.push(...changeItem(tx, item, "done", by));
+		ended.push(...(await changeItem(tx, item, "done", by)));
 		done.push(id);
 	}
 
@@ -151,25 +159,29 @@ export function landCommits(tx: StoreTx, ids: readonly number[], refs: readonly 
 }
 
 /** The items that the contract `slug` shapes in `tx`, in ID order: the items of the edges from the parley. */
-export function contractItems(tx: StoreReader, slug: string): WorkItem[] {
-	return tx.itemsFrom(`parley:${slug}`).map((id) => tx.item(id));
+export async function contractItems(tx: StoreReader, slug: string): Promise<WorkItem[]> {
+	const items: WorkItem[] = [];
+
+	for (const id of await tx.itemsFrom(`parley:${slug}`)) items.push(await tx.item(id));
+
+	return items;
 }
 
 /**
  * Checks the edge `input` and writes it for the caller `by`, and gives it, as the request `item link` does. On top of
  * the checks of `writeEdge`, an agent has no `serves` edge, and a run serves one item at most.
  */
-export function linkItem(tx: StoreTx, input: EdgeInput, by: string): Edge {
+export async function linkItem(tx: StoreTx, input: EdgeInput, by: string): Promise<Edge> {
 	if (input.kind === "serves") {
 		const { id, other } = endsOf(input);
-		const item = tx.item(id);
+		const item = await tx.item(id);
 		const fresh = !item.edges.some((edge) => sameEdge(edge, input));
 
 		// A stored edge is the reply, and a closed item fails in `writeEdge` with its state: both come before the refusal.
-		if (fresh && item.state === "open") refuseServe(tx, other);
+		if (fresh && item.state === "open") await refuseServe(tx, other);
 	}
 
-	return writeEdge(tx, input, by);
+	return await writeEdge(tx, input, by);
 }
 
 /**
@@ -179,9 +191,9 @@ export function linkItem(tx: StoreTx, input: EdgeInput, by: string): Edge {
  * parley at the other end of a `shapes` edge, and an item at the other end of a `needs` edge, which must not make a
  * cycle of `needs` edges: `knownEnd` checks the other end. A run or a commit end is checked for its form only.
  */
-export function writeEdge(tx: StoreTx, input: EdgeInput, by: string): Edge {
+export async function writeEdge(tx: StoreTx, input: EdgeInput, by: string): Promise<Edge> {
 	const { id, other } = endsOf(input);
-	const item = tx.item(id);
+	const item = await tx.item(id);
 	const stored = item.edges.find((edge) => sameEdge(edge, input));
 
 	if (stored !== undefined) return stored;
@@ -191,9 +203,9 @@ export function writeEdge(tx: StoreTx, input: EdgeInput, by: string): Edge {
 		throw new Error(`Item ${id} is ${item.state}: an edge ${input.kind} cannot ${way} it`);
 	}
 
-	knownEnd(tx, id, other);
+	await knownEnd(tx, id, other);
 	const edge: Edge = { from: input.from, kind: input.kind, to: input.to, at: Date.now(), by };
-	tx.addEdge(edge);
+	await tx.addEdge(edge);
 
 	return edge;
 }
@@ -202,39 +214,39 @@ export function writeEdge(tx: StoreTx, input: EdgeInput, by: string): Edge {
  * Gives the contract `parley` an item in `tx` for the caller `by`: when no item has the edge `parley:<slug> shapes`, it
  * adds an item with the title of the parley and writes that edge.
  */
-export function itemForContract(tx: StoreTx, parley: Readonly<Parley>, by: string): void {
+export async function itemForContract(tx: StoreTx, parley: Readonly<Parley>, by: string): Promise<void> {
 	const end = `parley:${parley.slug}`;
 
-	if (tx.itemsFrom(end).length > 0) return;
-	const item = addItem(tx, { title: parley.title }, by);
-	writeEdge(tx, { from: end, kind: "shapes", to: `item:${item.id}` }, by);
+	if ((await tx.itemsFrom(end)).length > 0) return;
+	const item = await addItem(tx, { title: parley.title }, by);
+	await writeEdge(tx, { from: end, kind: "shapes", to: `item:${item.id}` }, by);
 }
 
 /** Removes the edge `input` of its item, and gives the item. The item keeps its `at` and `by`. */
-export function unlinkItem(tx: StoreTx, input: EdgeInput): WorkItem {
+export async function unlinkItem(tx: StoreTx, input: EdgeInput): Promise<WorkItem> {
 	const { id } = endsOf(input);
 
-	if (!tx.item(id).edges.some((edge) => sameEdge(edge, input))) {
+	if (!(await tx.item(id)).edges.some((edge) => sameEdge(edge, input))) {
 		throw new Error(`Item ${id} has no edge ${input.from} ${input.kind} ${input.to}`);
 	}
 
-	tx.removeEdge(input);
+	await tx.removeEdge(input);
 
-	return tx.item(id);
+	return await tx.item(id);
 }
 
 /**
  * Ends the parley `parley`, which has a design sense, with the status `status` for the caller `by` in `tx`, and gives
  * the ended parley.
  */
-export function endContract(
+export async function endContract(
 	tx: StoreTx,
 	parley: Readonly<Parley & { readonly design_sense: string }>,
 	status: ParleyEnd,
 	by: string,
-): Parley {
+): Promise<Parley> {
 	const ended: Parley = { ...parley, status, at: Date.now(), by };
-	tx.putParley(ended);
+	await tx.putParley(ended);
 
 	return ended;
 }
@@ -284,30 +296,30 @@ function refuseLiveRun(item: WorkItem, { tasks, workers, asks }: ItemWorkers): v
  * fields. A change to `done` or `dropped` ends each contract that shapes the item and no open item (`endContracts`),
  * and it gives their slugs.
  */
-function changeItem(tx: StoreTx, item: WorkItem, state: ItemState | undefined, by: string): string[] {
+async function changeItem(tx: StoreTx, item: WorkItem, state: ItemState | undefined, by: string): Promise<string[]> {
 	if (state !== undefined) item.state = state;
 	item.at = Date.now();
 	item.by = by;
-	tx.putItem(item);
+	await tx.putItem(item);
 
-	return state === "done" || state === "dropped" ? endContracts(tx, item, by) : [];
+	return state === "done" || state === "dropped" ? await endContracts(tx, item, by) : [];
 }
 
 /**
  * Ends each contract with an edge to `item`, a closed item, for the caller `by` when the contract shapes no open item:
  * `done` when one item that it shapes is done, else `dropped`. It gives the slugs of the contracts that it ended.
  */
-function endContracts(tx: StoreTx, item: WorkItem, by: string): string[] {
+async function endContracts(tx: StoreTx, item: WorkItem, by: string): Promise<string[]> {
 	const ended: string[] = [];
 
 	for (const slug of new Set(itemEnds(item).parleys)) {
-		const parley = tx.findParleyBySlug(slug);
+		const parley = await tx.findParleyBySlug(slug);
 
 		if (parley?.status !== "contract") continue;
-		const work = contractItems(tx, slug);
+		const work = await contractItems(tx, slug);
 
 		if (work.some((found) => found.state === "open")) continue;
-		endContract(tx, parley, work.some((found) => found.state === "done") ? "done" : "dropped", by);
+		await endContract(tx, parley, work.some((found) => found.state === "done") ? "done" : "dropped", by);
 		ended.push(slug);
 	}
 
@@ -331,23 +343,23 @@ function endsOf(edge: EdgeInput): EdgeItem {
  * does not have, or an item that the store does not have or that needs the item `id`, so that the edge would make a
  * cycle of `needs` edges. A run or a commit is not checked.
  */
-function knownEnd(tx: StoreReader, id: number, ref: string): void {
+async function knownEnd(tx: StoreReader, id: number, ref: string): Promise<void> {
 	const { kind, value } = refParts(ref);
 
-	if (kind === "parley") tx.parleyBySlug(value);
-	else if (kind === "item") refuseCycle(tx, id, Number(value));
+	if (kind === "parley") await tx.parleyBySlug(value);
+	else if (kind === "item") await refuseCycle(tx, id, Number(value));
 }
 
 /**
  * Fails when the item `to` needs the item `from`, through its `needs` edges and those of the items it needs, so that the
  * edge `item:<from> needs item:<to>` would make a cycle.
  */
-function refuseCycle(tx: StoreReader, from: number, to: number): void {
+async function refuseCycle(tx: StoreReader, from: number, to: number): Promise<void> {
 	const seen = new Set([to]);
 	const next = [to];
 
 	for (let id = next.pop(); id !== undefined; id = next.pop()) {
-		for (const edge of tx.item(id).edges) {
+		for (const edge of (await tx.item(id)).edges) {
 			if (edge.kind !== "needs") continue;
 			const needed = Number(refParts(edge.to).value);
 
@@ -365,11 +377,11 @@ function refuseCycle(tx: StoreReader, from: number, to: number): void {
  * Fails when `from`, the end of a new `serves` edge of `item link`, cannot write it: an agent, which serves an item
  * through its label, or a run that already serves an item.
  */
-function refuseServe(tx: StoreReader, from: string): void {
+async function refuseServe(tx: StoreReader, from: string): Promise<void> {
 	const { kind, value } = refParts(from);
 
 	if (kind === "agent") throw new Error("An agent serves an item through its label: spawn it with serves");
-	const served = tx.itemsFrom(from)[0];
+	const [served] = await tx.itemsFrom(from);
 
 	if (served !== undefined) throw new Error(`Run ${value} already serves item ${served}`);
 }

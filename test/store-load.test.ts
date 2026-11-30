@@ -5,7 +5,7 @@ import { setEntry } from "@vzlentin/harness/entries";
 import { AGENT_HANDLE, statePaths } from "@vzlentin/harness/protocol";
 import { Value } from "typebox/value";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
-import { ProjectStore } from "../src/projects/project-store.ts";
+import { openProjectDatabase, ProjectStore } from "../src/projects/project-store.ts";
 import { Message, Person, Rule, Thread } from "../src/protocol/project.ts";
 import { StoreFile } from "../src/protocol/store-file.ts";
 import {
@@ -189,26 +189,29 @@ describe("projects store load", { timeout: 60_000 }, () => {
 		const { dir } = statePaths("load-used");
 		await hostedFile("load-used");
 		const rule = { name: "a", kind: "conduct", value: "A.", status: "open", saidBy: "user", at: 1, by: "cli" } as const;
-		const used = ProjectStore.open(dir, 0);
+		const used = await openProjectDatabase(dir, 0);
 
 		try {
-			used.write((tx) => {
-				for (let n = 0; n < 3; n++) tx.removeRule(tx.addRule(rule).id);
+			await (
+				await ProjectStore.open(used)
+			).write(async (tx) => {
+				for (let n = 0; n < 3; n++) await tx.removeRule((await tx.addRule(rule)).id);
 			});
 		} finally {
-			used.close();
+			await used.close();
 		}
 
 		const path = join(root, "load-used.json");
 		await writeFile(path, JSON.stringify(Value.Create(StoreFile)));
 		expect(await load("load-used", path)).toMatchObject({ code: 0, stderr: "" });
-		const loaded = ProjectStore.open(dir, 0);
+		const db = await openProjectDatabase(dir, 0);
 
 		try {
-			expect(loaded.lastRule()).toBe(3);
-			expect(loaded.write((tx) => tx.addRule(rule)).id).toBe(4);
+			const loaded = await ProjectStore.open(db);
+			expect(await loaded.lastRule()).toBe(3);
+			expect((await loaded.write((tx) => tx.addRule(rule))).id).toBe(4);
 		} finally {
-			loaded.close();
+			await db.close();
 		}
 	});
 

@@ -68,11 +68,11 @@ export async function nextDigest(
 	head: string | undefined,
 ): Promise<Digest | undefined> {
 	const { harness, store } = host;
-	const persons = { persons: store.persons() };
-	const threads = store.threads();
-	const outbox = store.outMessages();
+	const persons = { persons: await store.persons() };
+	const threads = await store.threads();
+	const outbox = await store.outMessages();
 
-	const open = store.items("open");
+	const open = await store.items("open");
 	const digests = await harness.snapshot(Digests, context);
 
 	const waiting = outbox.filter((out) => isWaiting(out.state));

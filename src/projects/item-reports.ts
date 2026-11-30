@@ -23,10 +23,10 @@ export type ItemReportHost = WorkStopHost & {
  */
 export function itemReports(host: ItemReportHost): ReportedHandler {
 	return async ({ worker, labels, refs, caller }) => {
-		const ids = itemIds(host, labels);
+		const ids = await itemIds(host, labels);
 
 		if (ids.length === 0) return;
-		const landed = host.store.write((tx) => landCommits(tx, ids, refs, caller));
+		const landed = await host.store.write((tx) => landCommits(tx, ids, refs, caller));
 		const ended = [...landed.done.map((id) => `item:${id}`), ...landed.ended.map((slug) => `parley:${slug}`)];
 		await stopWork(host, ended, { match: worker, stop: "spare" });
 	};
@@ -36,13 +36,13 @@ export function itemReports(host: ItemReportHost): ReportedHandler {
  * The IDs of the items of the store that the labels `item:<id>` of `labels` name. A label of no item gives none, so
  * the write of the report does not fail.
  */
-function itemIds(host: ItemReportHost, labels: readonly string[]): number[] {
+async function itemIds(host: ItemReportHost, labels: readonly string[]): Promise<number[]> {
 	const ids: number[] = [];
 
 	for (const label of labels) {
 		const { kind, value } = refParts(label);
 
-		if (kind === "item" && workState(host.store, label)?.state !== "unknown") ids.push(Number(value));
+		if (kind === "item" && (await workState(host.store, label))?.state !== "unknown") ids.push(Number(value));
 	}
 
 	return ids;

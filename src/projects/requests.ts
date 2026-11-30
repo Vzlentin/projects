@@ -126,38 +126,47 @@ export async function projectAsk(
 	}
 }
 
-function person(request: Extract<ProjectRequest, { type: "person" }>, { store }: ProjectsHost): Replies["person"] {
+async function person(
+	request: Extract<ProjectRequest, { type: "person" }>,
+	{ store }: ProjectsHost,
+): Promise<Replies["person"]> {
 	switch (request.action) {
 		case "add":
-			return store.write((tx) => addPerson(tx, request));
+			return await store.write((tx) => addPerson(tx, request));
 		case "list":
-			return { persons: store.persons() };
+			return { persons: await store.persons() };
 	}
 }
 
-function thread(request: Extract<ProjectRequest, { type: "thread" }>, { store }: ProjectsHost): Replies["thread"] {
+async function thread(
+	request: Extract<ProjectRequest, { type: "thread" }>,
+	{ store }: ProjectsHost,
+): Promise<Replies["thread"]> {
 	switch (request.action) {
 		case "add":
-			return store.write((tx) => addThread(tx, request));
+			return await store.write((tx) => addThread(tx, request));
 		case "list":
-			return { threads: store.threads() };
+			return { threads: await store.threads() };
 		case "read":
 			return readThread(store, request.id);
 		case "join":
-			return store.write((tx) => joinThread(tx, request));
+			return await store.write((tx) => joinThread(tx, request));
 	}
 }
 
-function message(request: Extract<ProjectRequest, { type: "message" }>, { store }: ProjectsHost): Replies["message"] {
+async function message(
+	request: Extract<ProjectRequest, { type: "message" }>,
+	{ store }: ProjectsHost,
+): Promise<Replies["message"]> {
 	switch (request.action) {
 		case "log":
-			return store.write((tx) => logMessage(tx, request, request.caller));
+			return await store.write((tx) => logMessage(tx, request, request.caller));
 		case "mark":
-			return store.write((tx) => markMessage(tx, request, request.caller));
+			return await store.write((tx) => markMessage(tx, request, request.caller));
 		case "edit":
-			return store.write((tx) => editMessage(tx, request, request.caller));
+			return await store.write((tx) => editMessage(tx, request, request.caller));
 		case "delete":
-			return store.write((tx) => deleteMessage(tx, request));
+			return await store.write((tx) => deleteMessage(tx, request));
 	}
 }
 
@@ -171,12 +180,15 @@ async function digest(caller: string, head: string | undefined, host: ProjectsHo
 	return { text: next.text };
 }
 
-function rule(request: Extract<ProjectRequest, { type: "rule" }>, { store }: ProjectsHost): Replies["rule"] {
+async function rule(
+	request: Extract<ProjectRequest, { type: "rule" }>,
+	{ store }: ProjectsHost,
+): Promise<Replies["rule"]> {
 	switch (request.action) {
 		case "set":
-			return store.write((tx) => setRule(tx, request, request.caller));
+			return await store.write((tx) => setRule(tx, request, request.caller));
 		case "list":
-			return { rules: store.rules(request) };
+			return { rules: await store.rules(request) };
 		case "decide":
 		case "retire":
 		case "delete":
@@ -184,7 +196,7 @@ function rule(request: Extract<ProjectRequest, { type: "rule" }>, { store }: Pro
 		case "create": {
 			const { type: _, caller, ...change } = request;
 
-			return store.write((tx) => changeRule(tx, change, caller));
+			return await store.write((tx) => changeRule(tx, change, caller));
 		}
 	}
 }
@@ -208,7 +220,7 @@ async function parley(
 		case "read":
 			return readParley(host.harness, host.store, host.asks, request.slug, context);
 		case "list":
-			return { parleys: host.store.parleys() };
+			return { parleys: await host.store.parleys() };
 	}
 }
 
@@ -221,13 +233,10 @@ async function item(request: Extract<ProjectRequest, { type: "item" }>, host: Pr
 
 	switch (request.action) {
 		case "add":
-			return stageItem(
-				host,
-				store.write((tx) => addItem(tx, request, request.caller)),
-			);
+			return stageItem(host, await store.write((tx) => addItem(tx, request, request.caller)));
 		case "set": {
 			const workers = await readItemWorkers(host, request.id);
-			const set = store.write((tx) => setItem(tx, request, request.caller, workers));
+			const set = await store.write((tx) => setItem(tx, request, request.caller, workers));
 
 			// A closed item stops the workers of its label and of the contracts that it ended, and the caller after its turn.
 			if (set.item.state !== "open") {
@@ -239,15 +248,12 @@ async function item(request: Extract<ProjectRequest, { type: "item" }>, host: Pr
 		}
 
 		case "list":
-			return { items: await stageItems(host, store.items(request.state ?? "open")) };
+			return { items: await stageItems(host, await store.items(request.state ?? "open")) };
 		case "read":
-			return stageItem(host, readItemBothWays(store, request.id));
+			return stageItem(host, await readItemBothWays(store, request.id));
 		case "link":
-			return store.write((tx) => linkItem(tx, request, request.caller));
+			return await store.write((tx) => linkItem(tx, request, request.caller));
 		case "unlink":
-			return stageItem(
-				host,
-				store.write((tx) => unlinkItem(tx, request)),
-			);
+			return stageItem(host, await store.write((tx) => unlinkItem(tx, request)));
 	}
 }

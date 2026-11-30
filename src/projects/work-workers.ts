@@ -60,7 +60,7 @@ export async function stopEndedWork(host: WorkStopHost): Promise<void> {
 		const ended: string[] = [];
 
 		for (const label of (await host.liveWorkers()).keys()) {
-			if (workState(host.store, label)?.state === "ended") ended.push(label);
+			if ((await workState(host.store, label))?.state === "ended") ended.push(label);
 		}
 
 		await stopWork(host, ended);

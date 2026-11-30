@@ -9,7 +9,7 @@ import { takeLock } from "@vzlentin/harness/lock";
 import { STORE_LOCK_WAIT_MS, statePaths } from "@vzlentin/harness/protocol";
 import { isMovedTodo } from "../protocol/item-move.ts";
 import { parseStoreFile, type StoreCounts, storeCounts, type StoreFile } from "../protocol/store-file.ts";
-import { PROJECT_STORE_FILE, ProjectStore, type StoreReader } from "./project-store.ts";
+import { openProjectDatabase, PROJECT_STORE_FILE, ProjectStore, type StoreReader } from "./project-store.ts";
 
 /** The file that the load writes, which becomes `project.sqlite` after its commit. */
 const LOAD_FILE = `${PROJECT_STORE_FILE}.import`;
@@ -43,18 +43,22 @@ export async function loadStore(host: string, path: string): Promise<StoreCounts
 
 	try {
 		// The check opens `project.sqlite` only when it exists, so a failed load leaves none.
-		const store = existsSync(join(dir, PROJECT_STORE_FILE)) ? ProjectStore.open(dir, STORE_LOCK_WAIT_MS) : undefined;
+		const db = existsSync(join(dir, PROJECT_STORE_FILE))
+			? await openProjectDatabase(dir, STORE_LOCK_WAIT_MS)
+			: undefined;
 
 		try {
+			const store = db === undefined ? undefined : await ProjectStore.open(db);
+
 			if (store === undefined) {
 				await loadNewStore(dir, file);
-			} else if (isEmpty(store)) {
+			} else if (await isEmpty(store)) {
 				await writeStoreFile(store, file);
 			} else {
 				throw new Error(`The store of ${host} is not empty: projects store load writes only into an empty store`);
 			}
 		} finally {
-			store?.close();
+			await db?.close();
 		}
 
 		return storeCounts(file);
@@ -71,12 +75,12 @@ async function loadNewStore(dir: string, file: StoreFile): Promise<void> {
 	removeDatabase(join(dir, LOAD_FILE));
 
 	try {
-		const store = ProjectStore.open(dir, 0, LOAD_FILE);
+		const db = await openProjectDatabase(dir, 0, LOAD_FILE);
 
 		try {
-			await writeStoreFile(store, file);
+			await writeStoreFile(await ProjectStore.open(db), file);
 		} finally {
-			store.close();
+			await db.close();
 		}
 
 		renameSync(join(dir, LOAD_FILE), join(dir, PROJECT_STORE_FILE));
@@ -97,26 +101,26 @@ async function writeStoreFile(store: ProjectStore, file: StoreFile): Promise<voi
 	await store.transaction(async (tx) => {
 		const threads = new Map<number, number>();
 
-		for (const person of file.persons) tx.addPerson(person);
+		for (const person of file.persons) await tx.addPerson(person);
 
 		for (const { messages, ...thread } of file.threads) {
-			tx.addThread(thread);
+			await tx.addThread(thread);
 
 			for (const message of messages) {
-				tx.addMessage(message);
+				await tx.addMessage(message);
 				threads.set(message.id, thread.id);
 			}
 		}
 
 		for (const { thread: _, ...rule } of file.rules) {
 			const thread = rule.source === undefined ? undefined : threads.get(rule.source);
-			tx.addRule(thread === undefined ? rule : { ...rule, thread });
+			await tx.addRule(thread === undefined ? rule : { ...rule, thread });
 		}
 
-		tx.raiseLastRule(file.lastRule);
+		await tx.raiseLastRule(file.lastRule);
 
-		for (const parley of file.parleys) tx.addParley(parley);
-		tx.loadItems(file.items, file.lastItem);
+		for (const parley of file.parleys) await tx.addParley(parley);
+		await tx.loadItems(file.items, file.lastItem);
 	});
 }
 
@@ -133,8 +137,14 @@ function hasHostLists(file: StoreFile): boolean {
 }
 
 /** Whether each list of `store` is empty. Its ID counters do not count. */
-function isEmpty(store: StoreReader): boolean {
-	const lists = [store.persons(), store.threads(), store.rules({}), store.parleys(), store.items()];
+async function isEmpty(store: StoreReader): Promise<boolean> {
+	const lists = [
+		await store.persons(),
+		await store.threads(),
+		await store.rules({}),
+		await store.parleys(),
+		await store.items(),
+	];
 
 	return lists.every((list) => list.length === 0);
 }
