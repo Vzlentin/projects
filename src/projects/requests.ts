@@ -50,7 +50,7 @@ export type ProjectsHost = Pick<
 	| "stop"
 	| "stopAfterTurn"
 > &
-	EntryOpen & {
+	Omit<EntryOpen, "db"> & {
 		/** The memory of the host agent, for the `memory` requests. */
 		readonly memory: HostMemory;
 		/** The persons, the threads, the messages, the rules, the parleys and the items with their edges. */

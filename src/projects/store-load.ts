@@ -1,18 +1,19 @@
 /**
- * `projects store load <file>`: writes the lists and the items of a store file into the empty `project.sqlite` of a
- * host, while no host runs. It refuses a file with asks or todos, which belong to the harness host. It creates
- * `project.sqlite` only once its write commits.
+ * `projects store load <file>`: writes the lists and the items of a store file into the empty project store of a
+ * host, the `project_` tables of its `durable.sqlite`, while no host runs. It refuses a file with asks or todos, which
+ * belong to the harness host. A failed load into a host with no `durable.sqlite` leaves none.
  */
-import { existsSync, mkdirSync, renameSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { openNodeSqliteDatabase } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { takeLock } from "@vzlentin/harness/lock";
 import { STORE_LOCK_WAIT_MS, statePaths } from "@vzlentin/harness/protocol";
 import { isMovedTodo } from "../protocol/item-move.ts";
 import { parseStoreFile, type StoreCounts, storeCounts, type StoreFile } from "../protocol/store-file.ts";
-import { openProjectDatabase, PROJECT_STORE_FILE, ProjectStore, type StoreReader } from "./project-store.ts";
+import { ProjectStore, type StoreReader } from "./project-store.ts";
 
-/** The file that the load writes, which becomes `project.sqlite` after its commit. */
-const LOAD_FILE = `${PROJECT_STORE_FILE}.import`;
+/** The file of the host that holds the project store, in the state directory of the host. */
+const DURABLE_FILE = "durable.sqlite";
 
 /** The files that SQLite keeps beside a database file. */
 const SIDE_FILES = ["", "-wal", "-shm", "-journal"];
@@ -20,9 +21,9 @@ const SIDE_FILES = ["", "-wal", "-shm", "-journal"];
 /**
  * Writes the lists of the store file at `path` into the project store of the host `host`, under the lock of the host,
  * and gives the count of each list. The persons, the threads, the messages, the rules, the parleys and the items keep
- * the IDs of the file. A failure leaves no `project.sqlite` when there was none. It fails before it writes when the
- * file is not a store file, when the file has asks or todos, when a host runs for `host`, or when a list of
- * `project.sqlite` is not empty. An empty `project.sqlite` keeps its ID counters.
+ * the IDs of the file. A failure leaves no `durable.sqlite` when there was none. It fails before it writes when the
+ * file is not a store file, when the file has asks or todos, when a host runs for `host`, or when a list of the store
+ * is not empty. An empty store keeps its ID counters.
  */
 export async function loadStore(host: string, path: string): Promise<StoreCounts> {
 	const file = parseStoreFile(path);
@@ -41,52 +42,30 @@ export async function loadStore(host: string, path: string): Promise<StoreCounts
 		throw new Error(`A harness host runs for ${host}: stop it, then run projects store load again`);
 	}
 
+	const durable = join(dir, DURABLE_FILE);
+	const existed = existsSync(durable);
+
 	try {
-		// The check opens `project.sqlite` only when it exists, so a failed load leaves none.
-		const db = existsSync(join(dir, PROJECT_STORE_FILE))
-			? await openProjectDatabase(dir, STORE_LOCK_WAIT_MS)
-			: undefined;
+		const db = await openNodeSqliteDatabase(durable, { busyTimeoutMs: STORE_LOCK_WAIT_MS });
 
 		try {
-			const store = db === undefined ? undefined : await ProjectStore.open(db);
+			const store = await ProjectStore.open(db);
 
-			if (store === undefined) {
-				await loadNewStore(dir, file);
-			} else if (await isEmpty(store)) {
-				await writeStoreFile(store, file);
-			} else {
+			if (!(await isEmpty(store))) {
 				throw new Error(`The store of ${host} is not empty: projects store load writes only into an empty store`);
 			}
-		} finally {
-			await db?.close();
-		}
 
-		return storeCounts(file);
-	} finally {
-		lock.close();
-	}
-}
-
-/**
- * Writes `file` into a new `project.sqlite` in `dir`, which has none, with `writeStoreFile`. The file becomes
- * `project.sqlite` only after the commit. A failure leaves no `project.sqlite`.
- */
-async function loadNewStore(dir: string, file: StoreFile): Promise<void> {
-	removeDatabase(join(dir, LOAD_FILE));
-
-	try {
-		const db = await openProjectDatabase(dir, 0, LOAD_FILE);
-
-		try {
-			await writeStoreFile(await ProjectStore.open(db), file);
+			await writeStoreFile(store, file);
 		} finally {
 			await db.close();
 		}
 
-		renameSync(join(dir, LOAD_FILE), join(dir, PROJECT_STORE_FILE));
+		return storeCounts(file);
 	} catch (error) {
-		removeDatabase(join(dir, LOAD_FILE));
+		if (!existed) removeDatabase(durable);
 		throw error;
+	} finally {
+		lock.close();
 	}
 }
 

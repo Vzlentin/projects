@@ -1,15 +1,18 @@
 /**
- * `project.sqlite`: the persons, the threads with their persons, the messages, the rules, the parleys, and the work
- * items with their edges of the project, as plain tables beside `durable.sqlite`. The host is the only writer: a write
- * is one transaction, and the store tells its listeners the table and the ID of each object that it changed, after the
- * commit, or after the commit of `durable.sqlite` that the write is part of. A plain transaction, such as the import of
- * a store file, tells no listener. Each table gives the next ID of its list and never gives an ID again. The edges give
- * the items of each end, and the `needs` edges that go to an item.
+ * The project store: the persons, the threads with their persons, the messages, the rules, the parleys, and the work
+ * items with their edges of the project, as plain tables in `durable.sqlite`. Each table and each index has a name that
+ * starts with `project_`. The store runs on the handle of `durable.sqlite` that the host opens, and never closes it.
+ * The host is the only writer: a write is one transaction, and the store tells its listeners the table and the ID of
+ * each object that it changed, after the commit, or after the `harness.commit` that the write is part of. A plain
+ * transaction, such as the import of a store file, tells no listener. Each table gives the next ID of its list and
+ * never gives an ID again. The edges give the items of each end, and the `needs` edges that go to an item.
+ *
+ * The callback of `harness.commit` runs before the storage transaction of that commit, so a store write in the callback
+ * and the commit of the asks are two transactions: the store write commits first. A store write must not call the
+ * storage of the host: the storage waits on the same handle behind the write, and the write never settles.
  */
 import { AsyncLocalStorage } from "node:async_hooks";
-import { join } from "node:path";
 import type { SqliteDatabase, SqliteExecutor, SqliteValue } from "@earendil-works/chord/sqlite";
-import { openNodeSqliteDatabase } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { ParleyFields } from "@vzlentin/harness/protocol";
 import { type TSchema, Type } from "typebox";
 import { Value } from "typebox/value";
@@ -17,24 +20,24 @@ import { Edge, type EdgeInput, type EdgeItem, edgeItem, type ItemState, WorkItem
 import { type Author, Message, Parley, Person, Rule, type RuleFilter, Thread } from "../protocol/project.ts";
 import { FileMessage, OutFileMessage } from "../protocol/store-file.ts";
 
-/** The file of the store, in the state directory of the project. */
-export const PROJECT_STORE_FILE = "project.sqlite";
+/** A table whose last ID `sqlite_sequence` keeps and the store reads or sets. */
+type SequenceTable = "project_rule" | "project_item";
 
 /**
  * The tables. An author that is `user` is NULL in its person column. The evidence of a parley is a JSON array of texts.
  * An edge keeps the order of its writes by its row ID.
  */
 const SCHEMA = `
-CREATE TABLE IF NOT EXISTS person (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS thread (id INTEGER PRIMARY KEY AUTOINCREMENT, topic TEXT NOT NULL, last INTEGER);
-CREATE TABLE IF NOT EXISTS thread_person (
-	thread INTEGER NOT NULL REFERENCES thread (id),
+CREATE TABLE IF NOT EXISTS project_person (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS project_thread (id INTEGER PRIMARY KEY AUTOINCREMENT, topic TEXT NOT NULL, last INTEGER);
+CREATE TABLE IF NOT EXISTS project_thread_person (
+	thread INTEGER NOT NULL REFERENCES project_thread (id),
 	person INTEGER NOT NULL,
 	PRIMARY KEY (thread, person)
 );
-CREATE TABLE IF NOT EXISTS message (
+CREATE TABLE IF NOT EXISTS project_message (
 	id INTEGER PRIMARY KEY AUTOINCREMENT,
-	thread INTEGER NOT NULL REFERENCES thread (id),
+	thread INTEGER NOT NULL REFERENCES project_thread (id),
 	person INTEGER,
 	direction TEXT NOT NULL,
 	state TEXT NOT NULL,
@@ -44,22 +47,22 @@ CREATE TABLE IF NOT EXISTS message (
 	changed_at INTEGER,
 	changed_by TEXT
 );
-CREATE INDEX IF NOT EXISTS message_thread ON message (thread);
-CREATE TABLE IF NOT EXISTS rule (
+CREATE INDEX IF NOT EXISTS project_message_thread ON project_message (thread);
+CREATE TABLE IF NOT EXISTS project_rule (
 	id INTEGER PRIMARY KEY AUTOINCREMENT,
 	name TEXT NOT NULL,
 	kind TEXT NOT NULL,
 	value TEXT NOT NULL,
 	status TEXT NOT NULL,
 	said_by INTEGER,
-	source INTEGER REFERENCES message (id),
-	thread INTEGER REFERENCES thread (id),
+	source INTEGER REFERENCES project_message (id),
+	thread INTEGER REFERENCES project_thread (id),
 	replaces INTEGER,
 	at INTEGER NOT NULL,
 	"by" TEXT NOT NULL,
 	words TEXT
 );
-CREATE TABLE IF NOT EXISTS parley (
+CREATE TABLE IF NOT EXISTS project_parley (
 	id INTEGER PRIMARY KEY AUTOINCREMENT,
 	slug TEXT NOT NULL UNIQUE,
 	title TEXT NOT NULL,
@@ -71,7 +74,7 @@ CREATE TABLE IF NOT EXISTS parley (
 	"by" TEXT NOT NULL,
 	context TEXT
 );
-CREATE TABLE IF NOT EXISTS item (
+CREATE TABLE IF NOT EXISTS project_item (
 	id INTEGER PRIMARY KEY AUTOINCREMENT,
 	title TEXT NOT NULL,
 	text TEXT,
@@ -79,7 +82,7 @@ CREATE TABLE IF NOT EXISTS item (
 	at INTEGER NOT NULL,
 	"by" TEXT NOT NULL
 );
-CREATE TABLE IF NOT EXISTS edge (
+CREATE TABLE IF NOT EXISTS project_edge (
 	id INTEGER PRIMARY KEY AUTOINCREMENT,
 	"from" TEXT NOT NULL,
 	kind TEXT NOT NULL,
@@ -87,8 +90,8 @@ CREATE TABLE IF NOT EXISTS edge (
 	at INTEGER NOT NULL,
 	"by" TEXT NOT NULL
 );
-CREATE INDEX IF NOT EXISTS edge_from ON edge ("from");
-CREATE INDEX IF NOT EXISTS edge_to ON edge ("to");
+CREATE INDEX IF NOT EXISTS project_edge_from ON project_edge ("from");
+CREATE INDEX IF NOT EXISTS project_edge_to ON project_edge ("to");
 `;
 
 const MESSAGE_COLUMNS = `id, thread, COALESCE(person, 'user') AS "from", direction, state, at, text, "by", changed_at AS changedAt, changed_by AS changedBy`;
@@ -103,12 +106,12 @@ const EDGE_COLUMNS = `"from", kind, "to", at, "by"`;
 
 /** The columns of a thread `t`, with its persons, in the order that they joined, as a JSON array. */
 const THREAD_COLUMNS = `t.id, t.topic, t.last,
-	(SELECT json_group_array(person ORDER BY rowid) FROM thread_person WHERE thread = t.id) AS persons`;
+	(SELECT json_group_array(person ORDER BY rowid) FROM project_thread_person WHERE thread = t.id) AS persons`;
 
 /** The columns of an item `i`, with its own edges, in the order of their writes, as a JSON array. */
 const ITEM_WITH_EDGES_COLUMNS = `${ITEM_COLUMNS},
 	(SELECT json_group_array(json_object('from', "from", 'kind', kind, 'to', "to", 'at', at, 'by', "by") ORDER BY id)
-		FROM edge WHERE "from" = 'item:' || i.id OR ("to" = 'item:' || i.id AND kind <> 'needs')) AS edges`;
+		FROM project_edge WHERE "from" = 'item:' || i.id OR ("to" = 'item:' || i.id AND kind <> 'needs')) AS edges`;
 
 /** A parley row, with its evidence as JSON text. */
 const ParleyRow = Type.Object({
@@ -171,35 +174,42 @@ export class StoreReader {
 
 	/** The persons, in ID order. */
 	async persons(): Promise<Person[]> {
-		return this.#rows(Person, "SELECT id, name FROM person ORDER BY id");
+		return this.#rows(Person, "SELECT id, name FROM project_person ORDER BY id");
 	}
 
 	/** The person `id`. An ID of no person fails with `Unknown person: <id>`. */
 	async person(id: number): Promise<Person> {
-		return (await this.#rows(Person, "SELECT id, name FROM person WHERE id = ?", id))[0] ?? unknown("person", id);
+		return (
+			(await this.#rows(Person, "SELECT id, name FROM project_person WHERE id = ?", id))[0] ?? unknown("person", id)
+		);
 	}
 
 	/** The threads, in ID order, each with its persons in the order that they joined. */
 	async threads(): Promise<Thread[]> {
-		return this.#threads(`SELECT ${THREAD_COLUMNS} FROM thread AS t ORDER BY t.id`);
+		return this.#threads(`SELECT ${THREAD_COLUMNS} FROM project_thread AS t ORDER BY t.id`);
 	}
 
 	/** The thread `id`. An ID of no thread fails with `Unknown thread: <id>`. */
 	async thread(id: number): Promise<Thread> {
 		return (
-			(await this.#threads(`SELECT ${THREAD_COLUMNS} FROM thread AS t WHERE t.id = ?`, id))[0] ?? unknown("thread", id)
+			(await this.#threads(`SELECT ${THREAD_COLUMNS} FROM project_thread AS t WHERE t.id = ?`, id))[0] ??
+			unknown("thread", id)
 		);
 	}
 
 	/** The messages of the thread `thread`, in ID order. */
 	async messages(thread: number): Promise<FileMessage[]> {
-		return this.#messages(FileMessage, `SELECT ${MESSAGE_COLUMNS} FROM message WHERE thread = ? ORDER BY id`, thread);
+		return this.#messages(
+			FileMessage,
+			`SELECT ${MESSAGE_COLUMNS} FROM project_message WHERE thread = ? ORDER BY id`,
+			thread,
+		);
 	}
 
 	/** The message `id`. An ID of no message fails with `Unknown message: <id>`. */
 	async message(id: number): Promise<FileMessage> {
 		return (
-			(await this.#messages(FileMessage, `SELECT ${MESSAGE_COLUMNS} FROM message WHERE id = ?`, id))[0] ??
+			(await this.#messages(FileMessage, `SELECT ${MESSAGE_COLUMNS} FROM project_message WHERE id = ?`, id))[0] ??
 			unknown("message", id)
 		);
 	}
@@ -208,7 +218,7 @@ export class StoreReader {
 	async outMessages(thread?: number): Promise<OutFileMessage[]> {
 		return this.#messages(
 			OutFileMessage,
-			`SELECT ${MESSAGE_COLUMNS} FROM message WHERE direction = 'out' AND (?1 IS NULL OR thread = ?1) ORDER BY id`,
+			`SELECT ${MESSAGE_COLUMNS} FROM project_message WHERE direction = 'out' AND (?1 IS NULL OR thread = ?1) ORDER BY id`,
 			thread ?? null,
 		);
 	}
@@ -217,7 +227,7 @@ export class StoreReader {
 	async rules(filter: RuleFilter): Promise<Rule[]> {
 		return this.#rows(
 			Rule,
-			`SELECT ${RULE_COLUMNS} FROM rule WHERE (?1 IS NULL OR kind = ?1) AND (?2 IS NULL OR status = ?2) ORDER BY id`,
+			`SELECT ${RULE_COLUMNS} FROM project_rule WHERE (?1 IS NULL OR kind = ?1) AND (?2 IS NULL OR status = ?2) ORDER BY id`,
 			filter.kind ?? null,
 			filter.status ?? null,
 		);
@@ -230,22 +240,22 @@ export class StoreReader {
 
 	/** The rule `id`, or `undefined` when there is no such rule. */
 	async findRule(id: number): Promise<Rule | undefined> {
-		return (await this.#rows(Rule, `SELECT ${RULE_COLUMNS} FROM rule WHERE id = ?`, id))[0];
+		return (await this.#rows(Rule, `SELECT ${RULE_COLUMNS} FROM project_rule WHERE id = ?`, id))[0];
 	}
 
 	/** The rules that have the message `source` as their source, in ID order. */
 	async rulesWithSource(source: number): Promise<Rule[]> {
-		return this.#rows(Rule, `SELECT ${RULE_COLUMNS} FROM rule WHERE source = ? ORDER BY id`, source);
+		return this.#rows(Rule, `SELECT ${RULE_COLUMNS} FROM project_rule WHERE source = ? ORDER BY id`, source);
 	}
 
 	/** The highest ID that a rule had, also a rule that is gone, or 0 when no rule was set. */
 	async lastRule(): Promise<number> {
-		return (await this.#sequence("rule")) ?? 0;
+		return (await this.#sequence("project_rule")) ?? 0;
 	}
 
 	/** The parleys, in ID order. */
 	async parleys(): Promise<Parley[]> {
-		return this.#parleys(`SELECT ${PARLEY_COLUMNS} FROM parley ORDER BY id`);
+		return this.#parleys(`SELECT ${PARLEY_COLUMNS} FROM project_parley ORDER BY id`);
 	}
 
 	/** The parley `id`. An ID of no parley fails with `Unknown parley: <id>`. */
@@ -255,7 +265,7 @@ export class StoreReader {
 
 	/** The parley `id`, or `undefined` when there is no such parley. */
 	async findParley(id: number): Promise<Parley | undefined> {
-		return (await this.#parleys(`SELECT ${PARLEY_COLUMNS} FROM parley WHERE id = ?`, id))[0];
+		return (await this.#parleys(`SELECT ${PARLEY_COLUMNS} FROM project_parley WHERE id = ?`, id))[0];
 	}
 
 	/** The parley `slug`. A slug of no parley fails with `Unknown parley: <slug>`. */
@@ -265,13 +275,13 @@ export class StoreReader {
 
 	/** The parley `slug`, or `undefined` when there is no such parley. */
 	async findParleyBySlug(slug: string): Promise<Parley | undefined> {
-		return (await this.#parleys(`SELECT ${PARLEY_COLUMNS} FROM parley WHERE slug = ?`, slug))[0];
+		return (await this.#parleys(`SELECT ${PARLEY_COLUMNS} FROM project_parley WHERE slug = ?`, slug))[0];
 	}
 
 	/** The items, in ID order, each with its own edges: with `state`, only those in that state. */
 	async items(state?: ItemState): Promise<WorkItem[]> {
 		return this.#items(
-			`SELECT ${ITEM_WITH_EDGES_COLUMNS} FROM item AS i WHERE (?1 IS NULL OR state = ?1) ORDER BY id`,
+			`SELECT ${ITEM_WITH_EDGES_COLUMNS} FROM project_item AS i WHERE (?1 IS NULL OR state = ?1) ORDER BY id`,
 			state ?? null,
 		);
 	}
@@ -286,14 +296,14 @@ export class StoreReader {
 
 	/** The item `id` with its own edges, or `undefined` when there is no such item. */
 	async findItem(id: number): Promise<WorkItem | undefined> {
-		return (await this.#items(`SELECT ${ITEM_WITH_EDGES_COLUMNS} FROM item AS i WHERE id = ?`, id))[0];
+		return (await this.#items(`SELECT ${ITEM_WITH_EDGES_COLUMNS} FROM project_item AS i WHERE id = ?`, id))[0];
 	}
 
 	/** The `needs` edges that go to the item `id` from other items, in the ID order of those items. */
 	async incomingNeeds(id: number): Promise<Edge[]> {
 		return this.#rows(
 			Edge,
-			`SELECT ${EDGE_COLUMNS} FROM edge WHERE kind = 'needs' AND "to" = ? ORDER BY CAST(substr("from", 6) AS INTEGER), id`,
+			`SELECT ${EDGE_COLUMNS} FROM project_edge WHERE kind = 'needs' AND "to" = ? ORDER BY CAST(substr("from", 6) AS INTEGER), id`,
 			`item:${id}`,
 		);
 	}
@@ -302,7 +312,7 @@ export class StoreReader {
 	async itemsFrom(end: string): Promise<number[]> {
 		const rows = await this.#rows(
 			Type.Object({ id: Type.Integer() }),
-			`SELECT DISTINCT CAST(substr("to", 6) AS INTEGER) AS id FROM edge WHERE "from" = ? AND "to" LIKE 'item:%' ORDER BY id`,
+			`SELECT DISTINCT CAST(substr("to", 6) AS INTEGER) AS id FROM project_edge WHERE "from" = ? AND "to" LIKE 'item:%' ORDER BY id`,
 			end,
 		);
 
@@ -311,11 +321,11 @@ export class StoreReader {
 
 	/** The highest ID that an item had, or `undefined` when the store has no counter of the IDs of items. */
 	async lastItem(): Promise<number | undefined> {
-		return this.#sequence("item");
+		return this.#sequence("project_item");
 	}
 
 	/** The last ID that the table `table` gave, or `undefined` when it has none. */
-	async #sequence(table: string): Promise<number | undefined> {
+	async #sequence(table: SequenceTable): Promise<number | undefined> {
 		const [row] = await this.#rows(
 			Type.Object({ seq: Type.Integer() }),
 			"SELECT seq FROM sqlite_sequence WHERE name = ?",
@@ -380,7 +390,12 @@ export class StoreTx extends StoreReader {
 
 	/** Adds the person `person`, with the next ID when it has none, and gives it. */
 	async addPerson(person: Omit<Person, "id"> & { id?: number }): Promise<Person> {
-		const id = await this.#insert("INSERT INTO person (id, name) VALUES (?, ?)", person.id ?? null, person.name);
+		const id = await this.#insert(
+			"INSERT INTO project_person (id, name) VALUES (?, ?)",
+			person.id ?? null,
+			person.name,
+		);
+
 		this.#record("person", id);
 
 		return { id, name: person.name };
@@ -389,7 +404,7 @@ export class StoreTx extends StoreReader {
 	/** Adds the thread `thread` with its persons, with the next ID when it has none, and gives it. */
 	async addThread(thread: Omit<Thread, "id"> & { id?: number }): Promise<Thread> {
 		const id = await this.#insert(
-			"INSERT INTO thread (id, topic, last) VALUES (?, ?, ?)",
+			"INSERT INTO project_thread (id, topic, last) VALUES (?, ?, ?)",
 			thread.id ?? null,
 			thread.topic,
 			thread.last ?? null,
@@ -409,14 +424,14 @@ export class StoreTx extends StoreReader {
 
 	/** Sets the `last` of the thread `thread`, or removes it with `undefined`. */
 	async setLast(thread: number, last: number | undefined): Promise<void> {
-		await this.executor.run("UPDATE thread SET last = ? WHERE id = ?", last ?? null, thread);
+		await this.executor.run("UPDATE project_thread SET last = ? WHERE id = ?", last ?? null, thread);
 		this.#record("thread", thread);
 	}
 
 	/** Adds the message `message`, with the next ID when it has none, and gives it. */
 	async addMessage(message: DistributiveOmit<FileMessage, "id"> & { id?: number }): Promise<FileMessage> {
 		const id = await this.#insert(
-			`INSERT INTO message (id, thread, person, direction, state, at, text, "by", changed_at, changed_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			`INSERT INTO project_message (id, thread, person, direction, state, at, text, "by", changed_at, changed_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			message.id ?? null,
 			...messageValues(message),
 		);
@@ -429,7 +444,7 @@ export class StoreTx extends StoreReader {
 	/** Writes `message` over the message of its ID. */
 	async putMessage(message: FileMessage): Promise<void> {
 		await this.executor.run(
-			`UPDATE message SET thread = ?, person = ?, direction = ?, state = ?, at = ?, text = ?, "by" = ?, changed_at = ?, changed_by = ? WHERE id = ?`,
+			`UPDATE project_message SET thread = ?, person = ?, direction = ?, state = ?, at = ?, text = ?, "by" = ?, changed_at = ?, changed_by = ? WHERE id = ?`,
 			...messageValues(message),
 			message.id,
 		);
@@ -438,14 +453,14 @@ export class StoreTx extends StoreReader {
 
 	/** Removes the message `id`. */
 	async removeMessage(id: number): Promise<void> {
-		await this.executor.run("DELETE FROM message WHERE id = ?", id);
+		await this.executor.run("DELETE FROM project_message WHERE id = ?", id);
 		this.#record("message", id);
 	}
 
 	/** Adds the rule `rule`, with the next ID when it has none, and gives it. */
 	async addRule(rule: Omit<Rule, "id"> & { id?: number }): Promise<Rule> {
 		const id = await this.#insert(
-			`INSERT INTO rule (id, name, kind, value, status, said_by, source, thread, words, replaces, at, "by") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			`INSERT INTO project_rule (id, name, kind, value, status, said_by, source, thread, words, replaces, at, "by") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			rule.id ?? null,
 			...ruleValues(rule),
 		);
@@ -458,7 +473,7 @@ export class StoreTx extends StoreReader {
 	/** Writes `rule` over the rule of its ID. */
 	async putRule(rule: Rule): Promise<void> {
 		await this.executor.run(
-			`UPDATE rule SET name = ?, kind = ?, value = ?, status = ?, said_by = ?, source = ?, thread = ?, words = ?, replaces = ?, at = ?, "by" = ? WHERE id = ?`,
+			`UPDATE project_rule SET name = ?, kind = ?, value = ?, status = ?, said_by = ?, source = ?, thread = ?, words = ?, replaces = ?, at = ?, "by" = ? WHERE id = ?`,
 			...ruleValues(rule),
 			rule.id,
 		);
@@ -467,19 +482,19 @@ export class StoreTx extends StoreReader {
 
 	/** Removes the rule `id`. Its ID is never given again. */
 	async removeRule(id: number): Promise<void> {
-		await this.executor.run("DELETE FROM rule WHERE id = ?", id);
+		await this.executor.run("DELETE FROM project_rule WHERE id = ?", id);
 		this.#record("rule", id);
 	}
 
 	/** Makes `last` the highest ID that a rule had, when it is higher. */
 	async raiseLastRule(last: number): Promise<void> {
-		if (last > (await this.lastRule())) await this.#setSequence("rule", last);
+		if (last > (await this.lastRule())) await this.#setSequence("project_rule", last);
 	}
 
 	/** Adds the parley `parley`, with the next ID when it has none, and gives it. */
 	async addParley(parley: NewParley): Promise<Parley> {
 		const id = await this.#insert(
-			`INSERT INTO parley (id, slug, title, goal, evidence, design_sense, status, at, "by", context) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			`INSERT INTO project_parley (id, slug, title, goal, evidence, design_sense, status, at, "by", context) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			parley.id ?? null,
 			...parleyValues(parley),
 		);
@@ -492,7 +507,7 @@ export class StoreTx extends StoreReader {
 	/** Writes `parley` over the parley of its ID. */
 	async putParley(parley: Parley): Promise<void> {
 		await this.executor.run(
-			`UPDATE parley SET slug = ?, title = ?, goal = ?, evidence = ?, design_sense = ?, status = ?, at = ?, "by" = ?, context = ? WHERE id = ?`,
+			`UPDATE project_parley SET slug = ?, title = ?, goal = ?, evidence = ?, design_sense = ?, status = ?, at = ?, "by" = ?, context = ? WHERE id = ?`,
 			...parleyValues(parley),
 			parley.id,
 		);
@@ -502,7 +517,7 @@ export class StoreTx extends StoreReader {
 	/** Adds the item `item` with no edge, with the next ID when it has none, and gives it. */
 	async addItem(item: NewItem): Promise<WorkItem> {
 		const id = await this.#insert(
-			`INSERT INTO item (id, title, text, state, at, "by") VALUES (?, ?, ?, ?, ?, ?)`,
+			`INSERT INTO project_item (id, title, text, state, at, "by") VALUES (?, ?, ?, ?, ?, ?)`,
 			item.id ?? null,
 			...itemValues(item),
 		);
@@ -515,7 +530,7 @@ export class StoreTx extends StoreReader {
 	/** Writes the fields of `item` over the item of its ID. Its edges do not change. */
 	async putItem(item: Omit<WorkItem, "edges">): Promise<void> {
 		await this.executor.run(
-			`UPDATE item SET title = ?, text = ?, state = ?, at = ?, "by" = ? WHERE id = ?`,
+			`UPDATE project_item SET title = ?, text = ?, state = ?, at = ?, "by" = ? WHERE id = ?`,
 			...itemValues(item),
 			item.id,
 		);
@@ -526,7 +541,7 @@ export class StoreTx extends StoreReader {
 	async addEdge(edge: Edge): Promise<void> {
 		const { from, kind, to, at, by } = edge;
 		await this.executor.run(
-			`INSERT INTO edge ("from", kind, "to", at, "by") VALUES (?, ?, ?, ?, ?)`,
+			`INSERT INTO project_edge ("from", kind, "to", at, "by") VALUES (?, ?, ?, ?, ?)`,
 			from,
 			kind,
 			to,
@@ -539,7 +554,7 @@ export class StoreTx extends StoreReader {
 	/** Removes the edges with the ends and the kind of `edge`. */
 	async removeEdge(edge: EdgeInput): Promise<void> {
 		await this.executor.run(
-			`DELETE FROM edge WHERE "from" = ? AND kind = ? AND "to" = ?`,
+			`DELETE FROM project_edge WHERE "from" = ? AND kind = ? AND "to" = ?`,
 			edge.from,
 			edge.kind,
 			edge.to,
@@ -560,10 +575,10 @@ export class StoreTx extends StoreReader {
 
 		const stored = await this.lastItem();
 
-		if (stored === undefined || last > stored) await this.#setSequence("item", last);
+		if (stored === undefined || last > stored) await this.#setSequence("project_item", last);
 	}
 
-	async #setSequence(table: string, last: number): Promise<void> {
+	async #setSequence(table: SequenceTable, last: number): Promise<void> {
 		await this.executor.run("DELETE FROM sqlite_sequence WHERE name = ?", table);
 		await this.executor.run("INSERT INTO sqlite_sequence (name, seq) VALUES (?, ?)", table, last);
 	}
@@ -578,7 +593,7 @@ export class StoreTx extends StoreReader {
 	}
 
 	async #join(thread: number, person: number): Promise<void> {
-		await this.executor.run("INSERT INTO thread_person (thread, person) VALUES (?, ?)", thread, person);
+		await this.executor.run("INSERT INTO project_thread_person (thread, person) VALUES (?, ?)", thread, person);
 	}
 
 	/** Records a change of the object `id` of `table`, as its last change. */
@@ -590,31 +605,9 @@ export class StoreTx extends StoreReader {
 }
 
 /**
- * Opens the file `file`, default `project.sqlite`, in the directory `dir`, with its foreign keys on. A lock that another
- * process holds makes a statement wait up to `busyTimeoutMs` ms: node:sqlite waits synchronously, so the wait stops the
- * event loop. The caller closes the handle.
- */
-export async function openProjectDatabase(
-	dir: string,
-	busyTimeoutMs: number,
-	file = PROJECT_STORE_FILE,
-): Promise<SqliteDatabase> {
-	const db = await openNodeSqliteDatabase(join(dir, file), { busyTimeoutMs });
-
-	try {
-		await db.exec("PRAGMA foreign_keys = ON");
-	} catch (error) {
-		await db.close();
-		throw error;
-	}
-
-	return db;
-}
-
-/**
- * The store of a project, on a handle that the caller opens and closes. Each call of a write and each read through the
- * store itself, in the context of a write of this store, fails at once: the handle would queue it behind that write,
- * and it would never settle. Calls from other contexts wait for the write.
+ * The store of a project, on a handle that the caller opens and closes: the store never closes it. Each call of a
+ * write and each read through the store itself, in the context of a write of this store, fails at once: the handle
+ * would queue it behind that write, and it would never settle. Calls from other contexts wait for the write.
  */
 export class ProjectStore extends StoreReader {
 	readonly #db: SqliteDatabase;
@@ -634,8 +627,6 @@ export class ProjectStore extends StoreReader {
 	/** Gives the store on the handle `db`, and creates its tables when they are not there. */
 	static async open(db: SqliteDatabase): Promise<ProjectStore> {
 		await db.exec(SCHEMA);
-		await addRuleWords(db);
-		await addParleyContext(db);
 
 		return new ProjectStore(db);
 	}
@@ -660,9 +651,9 @@ export class ProjectStore extends StoreReader {
 	}
 
 	/**
-	 * Runs `outer`, such as a commit of `durable.sqlite` whose callback writes the store, and gives its result. Each
-	 * write commits at once, but the listeners get the changes of the writes only once `outer` settles, and no
-	 * `writeAcross` runs: a listener then reads the two stores with all of their writes.
+	 * Runs `outer`, such as a `harness.commit` whose callback writes the store, and gives its result. Each write commits
+	 * at once, but the listeners get the changes of the writes only once `outer` settles, and no `writeAcross` runs: a
+	 * listener then reads the store and the asks with all of their writes.
 	 */
 	async writeAcross<T>(outer: () => Promise<T>): Promise<T> {
 		this.#across += 1;
@@ -757,20 +748,6 @@ function ruleValues(rule: Omit<Rule, "id">): SqliteValue[] {
 		at,
 		by,
 	];
-}
-
-/** Adds the column `words` to the table `rule` of a store that was created before it. */
-async function addRuleWords(db: SqliteExecutor): Promise<void> {
-	const columns = await db.all<{ name: SqliteValue }>("SELECT name FROM pragma_table_info('rule')");
-
-	if (!columns.some((column) => column.name === "words")) await db.exec("ALTER TABLE rule ADD COLUMN words TEXT");
-}
-
-/** Adds the column `context` to the table `parley` of a store that was created before it. */
-async function addParleyContext(db: SqliteExecutor): Promise<void> {
-	const columns = await db.all<{ name: SqliteValue }>("SELECT name FROM pragma_table_info('parley')");
-
-	if (!columns.some((column) => column.name === "context")) await db.exec("ALTER TABLE parley ADD COLUMN context TEXT");
 }
 
 function parleyValues(parley: NewParley): SqliteValue[] {

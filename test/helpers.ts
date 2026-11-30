@@ -1,6 +1,5 @@
 import { execFile } from "node:child_process";
 import { once } from "node:events";
-import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createConnection, type Socket } from "node:net";
 import { join } from "node:path";
@@ -32,7 +31,8 @@ import {
 	ROOT_CONVERSATION_ID,
 	type SettledSubmissionRecord,
 } from "@earendil-works/pi-durable";
-import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
+import { SqliteStorage } from "@earendil-works/pi-durable/storage/sqlite";
+import { openNodeSqliteDatabase, openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { type Client, connect, request, requestEntry } from "@vzlentin/harness/client";
 import { setEntry } from "@vzlentin/harness/entries";
 import { EntryLine } from "@vzlentin/harness/entry-api";
@@ -56,7 +56,7 @@ import {
 import { Type } from "typebox";
 import { Value } from "typebox/value";
 import { expect, vi } from "vite-plus/test";
-import { openProjectDatabase, PROJECT_STORE_FILE, ProjectStore } from "../src/projects/project-store.ts";
+import { ProjectStore } from "../src/projects/project-store.ts";
 import { ItemList } from "../src/protocol/item.ts";
 import { ProjectEvent, ProjectState } from "../src/protocol/project-watch.ts";
 import type { ProjectRequest, Replies as ProjectReplies } from "../src/protocol/requests.ts";
@@ -290,13 +290,14 @@ export async function newHost(name: string): Promise<Host> {
 }
 
 /**
- * The lists of the two stores of the host `host` as a store file, as a program reads them while no host writes: the
- * lists of `project.sqlite`, empty when it does not exist, and of `durable.sqlite`, with the asks and the todos handles
- * of the last host that loaded the projects fixture entry.
+ * The lists of `durable.sqlite` of the host `host` as a store file, as a program reads them while no host writes: the
+ * lists of the project store on the handle of the storage, and the asks and the todos of the handles of the last host
+ * that loaded the projects fixture entry.
  */
 export async function readStores(host: string): Promise<StoreFile> {
 	const { dir } = statePaths(host);
-	const storage = await openNodeSqliteStorage(join(dir, "durable.sqlite"));
+	const db = await openNodeSqliteDatabase(join(dir, "durable.sqlite"), { busyTimeoutMs: 5_000 });
+	const storage = await SqliteStorage.open(db);
 
 	const harness = await Harness.open(
 		storage,
@@ -304,32 +305,30 @@ export async function readStores(host: string): Promise<StoreFile> {
 		BACKGROUND_CONTEXT,
 	);
 
-	const db = existsSync(join(dir, PROJECT_STORE_FILE)) ? await openProjectDatabase(dir, 5_000) : undefined;
 	const { asks, todos } = fixtureHandles();
 
 	try {
-		const store = db === undefined ? undefined : await ProjectStore.open(db);
+		const store = await ProjectStore.open(db);
 		const threads: StoreFile["threads"] = [];
 
-		for (const thread of (await store?.threads()) ?? []) {
-			threads.push({ ...thread, messages: (await store?.messages(thread.id)) ?? [] });
+		for (const thread of await store.threads()) {
+			threads.push({ ...thread, messages: await store.messages(thread.id) });
 		}
 
 		return {
 			version: STORE_FILE_VERSION,
-			persons: (await store?.persons()) ?? [],
+			persons: await store.persons(),
 			threads,
-			rules: (await store?.rules({})) ?? [],
-			lastRule: (await store?.lastRule()) ?? 0,
-			parleys: (await store?.parleys()) ?? [],
+			rules: await store.rules({}),
+			lastRule: await store.lastRule(),
+			parleys: await store.parleys(),
 			asks: (await asks.read(harness, BACKGROUND_CONTEXT)).asks,
 			todos: (await todos.read(harness, ROOT_CONVERSATION_ID, BACKGROUND_CONTEXT)).todos,
 			callerTodos: await todos.callers(harness, storage, BACKGROUND_CONTEXT),
-			items: (await store?.items()) ?? [],
-			lastItem: (await store?.lastItem()) ?? 0,
+			items: await store.items(),
+			lastItem: (await store.lastItem()) ?? 0,
 		};
 	} finally {
-		await db?.close();
 		await harness.close(BACKGROUND_CONTEXT);
 	}
 }

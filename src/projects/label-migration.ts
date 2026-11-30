@@ -28,7 +28,9 @@ export const LabelMove = durable.defineDoc<{ at: number }>({
  * Gives the child of each `agent:<conversation> serves item:<id>` edge the label `item:<id>`, with `labelChild`, and
  * then takes the edges from the items of `store`, in one write of the project store in the commit that writes the
  * document of the move. An edge whose conversation is no child of the host stays. It does nothing when the document of
- * the move exists. A start after a failure before the commit adds each label once, and moves the edges again.
+ * the move exists. A start after a failure before the commit adds each label once, and moves the edges again. The
+ * store write runs in the callback of the commit, before its storage transaction: after a crash between the two, the
+ * edges are gone and the document of the move is missing, so the next start finds no edge and writes the document.
  */
 export async function migrateLabels(
 	harness: Harness,

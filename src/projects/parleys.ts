@@ -4,8 +4,17 @@
  * touched with all of its asks. An answer groups the deliveries of a parley, and refuses the read-back `ok` of a parley
  * that cannot be a contract. The contract comes after the answer: `parleyReaction` makes it from the event of the
  * answered read-back, and gives it an item. A round and a contract also write the `shapes` edge of their parley to a
- * work item, and a contract that shapes an open item does not end. The parleys are in `project.sqlite` and the asks in
- * `durable.sqlite`: a write of both writes the parleys in the callback of the commit of the asks.
+ * work item, and a contract that shapes an open item does not end. The parleys are in the `project_` tables of
+ * `durable.sqlite` and the asks in the documents of the host: a write of both writes the parleys in the callback of the
+ * `harness.commit` of the asks. That callback runs before the storage transaction of the commit, so the parleys commit
+ * first, in their own transaction, and a crash between the two transactions keeps the parleys without the asks:
+ *
+ * - `writeRound`: the parley and its edge stay, and the replaced questions and the new asks are lost. The open parley
+ *   has fewer asks, and a new round to the same slug completes it. No ask names a missing parley.
+ * - `endParley` of an open parley: the parley is `dropped`, and its open asks stay open.
+ * - `endParley` of a contract writes no ask, and `parleyReaction` commits no ask: a crash loses nothing of the asks.
+ *   The event of an answered read-back stays in `harness.ask-events` until its handler resolves, and the handler does
+ *   nothing for a parley that is not open.
  */
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import type { ConversationId, DocumentReader, Harness, Tx } from "@earendil-works/pi-durable";
@@ -51,7 +60,9 @@ type OpenParley = Extract<Parley, { readonly status: "open" }>;
  * open ask of its open parley, replaces the question of that ask, which keeps its number. The new asks of a parley take
  * the next numbers of that parley. The round is one commit of `harness`: the replaced asks change first, then the parley
  * and its edge go to `store` in one write in the callback of that commit, then the new asks come. The listeners of `store` hear about the round only after the commit settles, so that
- * they read the parley and its asks together.
+ * they read the parley and its asks together. The store write commits before the asks: after a crash between the two,
+ * the parley and its edge stay, and the replaced questions and the new asks are lost. A new round to the same slug
+ * completes the parley.
  */
 export async function writeRound(
 	harness: Pick<Harness, "commit">,
@@ -226,7 +237,8 @@ const DROPPED_OPEN = "None: the parley was dropped while open.";
  * dropped, and a contract that shapes an open item fails: the close of its last item ends it. An open parley ends only
  * as dropped: its open asks are dropped, and it keeps its design sense, or gets `DROPPED_OPEN` when it has none. The end
  * is one commit of `harness`: the asks drop first, and the parley goes to `store` last. The listeners of `store` hear
- * about the end only after the commit settles.
+ * about the end only after the commit settles. The store write commits before the asks: after a crash between the
+ * two, an open parley is `dropped` and its open asks stay open. The end of a contract writes no ask.
  */
 export async function endParley(
 	harness: Pick<Harness, "commit">,
@@ -309,7 +321,8 @@ export type ParleyReactionHost = {
  * parley a contract with the answerer as its `by`, and gives it an item when it shapes none, in one write of `store`. The
  * write runs in a commit of the asks, so the asks that it reads do not change before it. It reads the state at that
  * time: a parley that is not open, and a read-back that is no longer answered `ok`, change nothing, so a second event of
- * the same answer does nothing. A parley that cannot be a contract at that time is a warning.
+ * the same answer does nothing. A parley that cannot be a contract at that time is a warning. It commits no ask: the
+ * event stays in `harness.ask-events` until the handler resolves, so after a crash the handler runs again.
  */
 export function parleyReaction({ harness, store, asks: askStore, warn }: ParleyReactionHost): AnsweredAskHandler {
 	return async ({ ask }) => {

@@ -1,7 +1,9 @@
 /**
  * The move of the open todos of the list of the project to work items, at the first start of a host whose project store
  * has no counter of the IDs of items: the moved todos in one commit, and the items and the counter in one write of the
- * project store in that commit.
+ * project store in the callback of that commit. The callback runs before the storage transaction of the commit, so the
+ * items commit first: after a crash between the two, the store has the items and the counter, the todos stay in their
+ * list, and the next start skips the move.
  */
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { ConversationId, Harness } from "@earendil-works/pi-durable";

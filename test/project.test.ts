@@ -45,9 +45,9 @@ const RULES_HEAD =
 
 let host: Host | undefined;
 
-/** The rows of `sql` in `project.sqlite` of `project`, read with a read-only connection, as plain objects. */
+/** The rows of `sql` in the project store of `project`, read with a read-only connection, as plain objects. */
 function storeRows(project: string, sql: string): Record<string, SQLOutputValue>[] {
-	const db = new DatabaseSync(join(statePaths(project).dir, "project.sqlite"), { readOnly: true });
+	const db = new DatabaseSync(join(statePaths(project).dir, "durable.sqlite"), { readOnly: true });
 
 	try {
 		return db
@@ -777,15 +777,15 @@ describe("the store of the project", { timeout: 30_000 }, () => {
 			});
 
 			// Each object is one row of its table, and the edit changed the row of the message in its place.
-			expect(storeRows(project, "SELECT id, name FROM person")).toEqual([sam, rufin]);
-			expect(storeRows(project, "SELECT id, topic, last FROM thread")).toEqual([
+			expect(storeRows(project, "SELECT id, name FROM project_person")).toEqual([sam, rufin]);
+			expect(storeRows(project, "SELECT id, topic, last FROM project_thread")).toEqual([
 				{ id: thread.id, topic: "Scope", last: draft.at },
 			]);
-			expect(storeRows(project, "SELECT thread, person FROM thread_person ORDER BY rowid")).toEqual([
+			expect(storeRows(project, "SELECT thread, person FROM project_thread_person ORDER BY rowid")).toEqual([
 				{ thread: thread.id, person: sam.id },
 				{ thread: thread.id, person: rufin.id },
 			]);
-			expect(storeRows(project, "SELECT id, person, state, at, text FROM message ORDER BY rowid")).toEqual([
+			expect(storeRows(project, "SELECT id, person, state, at, text FROM project_message ORDER BY rowid")).toEqual([
 				{ id: draft.id, person: null, state: "draft", at: 2_000, text: draft.text },
 				{ id: asked.id, person: sam.id, state: "received", at: 1_000, text: asked.text },
 				{ id: sent.id, person: null, state: "sent", at: 1_500, text: "Type 56 as well." },
@@ -872,8 +872,8 @@ describe("the store of the project", { timeout: 30_000 }, () => {
 			});
 
 			// A delete removes the row of the message, and the retired rule keeps its row with no source.
-			expect(storeRows(project, "SELECT id FROM message")).toEqual([{ id: turnedOut.id }]);
-			expect(storeRows(project, "SELECT id, status, source, thread FROM rule")).toEqual([
+			expect(storeRows(project, "SELECT id FROM project_message")).toEqual([{ id: turnedOut.id }]);
+			expect(storeRows(project, "SELECT id, status, source, thread FROM project_rule")).toEqual([
 				{ id: rule.id, status: "retired", source: null, thread: null },
 			]);
 

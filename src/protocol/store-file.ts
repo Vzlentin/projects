@@ -1,6 +1,6 @@
 /**
  * The store file, a JSON file of version 3: the lists of the store of a project, which `projects store load` writes into
- * `project.sqlite`. `store load` refuses a file of another version.
+ * the project store, the `project_` tables of `durable.sqlite`. `store load` refuses a file of another version.
  */
 import { readFileSync } from "node:fs";
 import { Todo, refParts, errorMessage, Ask } from "@vzlentin/harness/protocol";
@@ -54,7 +54,7 @@ export const StoreFile = Type.Object({
 
 export type StoreFile = Static<typeof StoreFile>;
 
-/** The count of each list of a store file that `project.sqlite` keeps, in the order of the lines of `projects store load`. */
+/** The count of each list of a store file that the project store keeps, in the order of the lines of `projects store load`. */
 export type StoreCounts = {
 	persons: number;
 	threads: number;
@@ -249,7 +249,7 @@ function unknownAsk(file: StoreFile): string | undefined {
 	return undefined;
 }
 
-/** The count of each list of `file` that `project.sqlite` keeps. */
+/** The count of each list of `file` that the project store keeps. */
 export function storeCounts(file: StoreFile): StoreCounts {
 	return {
 		persons: file.persons.length,

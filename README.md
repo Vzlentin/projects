@@ -1,6 +1,7 @@
 # projects
 
 The project store of the harness stack: persons, threads, rules, parleys, work items and the digest, as an entry of a [harness](https://github.com/Vzlentin/harness) host.
+The store lives in the `durable.sqlite` file of the host, in tables whose names start with `project_`.
 It is part of the harness stack, with [harness](https://github.com/Vzlentin/harness) and [workflows](https://github.com/Vzlentin/workflows).
 
 ## Install

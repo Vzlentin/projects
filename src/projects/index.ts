@@ -3,11 +3,10 @@
  * messages, rules, parleys, items, the digest, the memory of the host agent and the watch of the project, the `ask`
  * requests with their parleys, the checks of the labels `parley:<slug>` and `item:<id>`, the digest before each input,
  * the contracts of the answered read-backs, and the items that the reports of their workers close. At the open of the
- * host, it opens the project store, moves an old store to items and labels, and stops the workers of the work that
- * ended.
+ * host, it opens the project store on the handle of `durable.sqlite` that the host gives, moves an old store to items
+ * and labels, and stops the workers of the work that ended.
  */
 import { copyJson, type JsonValue } from "@earendil-works/chord/json";
-import type { SqliteDatabase } from "@earendil-works/chord/sqlite";
 import type { Entry, EntryLine, EntryOpen, EntryOptions, EntryRequest } from "@vzlentin/harness/entry-api";
 import { memoryDir } from "@vzlentin/harness/hosts";
 import { type TSchema, Type } from "typebox";
@@ -21,7 +20,7 @@ import { itemReports } from "./item-reports.ts";
 import { migrateLabels } from "./label-migration.ts";
 import { Compressor, type HostMemory, memoryExtension } from "./memory.ts";
 import { parleyReaction } from "./parleys.ts";
-import { openProjectDatabase, ProjectStore } from "./project-store.ts";
+import { ProjectStore } from "./project-store.ts";
 import { serveProjectWatch } from "./project-watch.ts";
 import { type HandledRequest, handleProject, projectAsk, type ProjectsHost } from "./requests.ts";
 import { rulesExtension } from "./rules-section.ts";
@@ -50,8 +49,11 @@ const PROJECT_PASSIVE = {
 	memory: active,
 } satisfies { readonly [T in ProjectRequest["type"]]: (request: EntryLine) => boolean };
 
-/** What the entry has once the host is open: the harness, the root conversation, the storage and the project store. */
-type Opened = EntryOpen & Pick<ProjectsHost, "store">;
+/**
+ * What the entry has once the host is open: the harness, the root conversation, the storage and the project store. The
+ * handle of the host database stays out: only the project store uses it.
+ */
+type Opened = Omit<EntryOpen, "db"> & Pick<ProjectsHost, "store">;
 
 /** The projects entry, with the handles of the host in `options`. */
 export default function projects(options: EntryOptions): Entry {
@@ -60,8 +62,6 @@ export default function projects(options: EntryOptions): Entry {
 	const compressor = new Compressor({ settings, models: place.models, warn });
 	const memory: HostMemory = { compressor, dir: () => memoryDir(options.host, options.cwd) };
 	let opened: Opened | undefined;
-	// The handle of `project.sqlite`, which the entry opens and closes.
-	let projectDb: SqliteDatabase | undefined;
 
 	const host = (): ProjectsHost => {
 		if (opened === undefined) throw new Error("The host is not open yet");
@@ -100,31 +100,21 @@ export default function projects(options: EntryOptions): Entry {
 		labels: workLabelChecks(() => host().store),
 		protocol: { name: "projects", version: PROJECTS_PROTOCOL_VERSION },
 		ask: (request, { author }) => projectAsk(request, host(), author),
-		// The project store opens first. The first start then moves the todos of the project to items, and the items that
-		// the children of an old store served to their labels, before any reader of the items or the labels. A worker of
-		// work that ended, such as one that a message resumed, stops at each start.
+		// The project store opens first, on the handle of the host, which the host closes. The first start then moves the
+		// todos of the project to items, and the items that the children of an old store served to their labels, before
+		// any reader of the items or the labels. A worker of work that ended, such as one that a message resumed, stops at
+		// each start.
 		open: async (entry) => {
-			// The host is the only writer, so a write never waits for a lock.
-			const db = await openProjectDatabase(options.stateDir, 0);
-
-			try {
-				const store = await ProjectStore.open(db);
-				await migrateTodos(entry.harness, store, options.todos, entry.root.id);
-				await migrateLabels(entry.harness, store, options.labelChild);
-				opened = { ...entry, store };
-			} catch (error) {
-				await db.close();
-				throw error;
-			}
-
-			projectDb = db;
+			const store = await ProjectStore.open(entry.db);
+			await migrateTodos(entry.harness, store, options.todos, entry.root.id);
+			await migrateLabels(entry.harness, store, options.labelChild);
+			opened = { harness: entry.harness, root: entry.root, storage: entry.storage, store };
 
 			await stopEndedWork(host());
 		},
 		busy: () => compressor.running > 0,
 		close: async () => {
 			await compressor.close();
-			await projectDb?.close();
 		},
 	};
 }

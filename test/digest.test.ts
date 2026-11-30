@@ -2,7 +2,8 @@ import { mkdtemp } from "node:fs/promises";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { type Conversation, createRegistry, Harness, type Storage } from "@earendil-works/pi-durable";
-import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
+import { SqliteStorage } from "@earendil-works/pi-durable/storage/sqlite";
+import { openNodeSqliteDatabase } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { Degraded } from "@vzlentin/harness/degraded";
 import type { InputWrite } from "@vzlentin/harness/entry-api";
 import { errorMessage } from "@vzlentin/harness/protocol";
@@ -10,7 +11,7 @@ import { Value } from "typebox/value";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 import { digestHook } from "../src/projects/digest.ts";
 import { addItem as writeItem } from "../src/projects/items.ts";
-import { openProjectDatabase, ProjectStore } from "../src/projects/project-store.ts";
+import { ProjectStore } from "../src/projects/project-store.ts";
 import { DigestReply } from "../src/protocol/project.ts";
 import { models, newHost, root, send, setUp, tearDown } from "./helpers.ts";
 
@@ -48,9 +49,9 @@ async function runHook(
 describe("the digest", () => {
 	it("keeps a failed write as a degraded state, with its warning, until a digest of the conversation is written", async () => {
 		const dir = await mkdtemp(join(root, "digest-"));
-		const storage = await openNodeSqliteStorage(join(dir, "store.sqlite"));
+		const db = await openNodeSqliteDatabase(join(dir, "durable.sqlite"));
+		const storage = await SqliteStorage.open(db);
 		const harness = await Harness.open(storage, { models, registry: createRegistry() }, BACKGROUND_CONTEXT);
-		const db = await openProjectDatabase(dir, 0);
 		const store = await ProjectStore.open(db);
 
 		try {
@@ -78,16 +79,15 @@ describe("the digest", () => {
 			]);
 			expect(host.degraded.list()).toEqual([]);
 		} finally {
-			await db.close();
 			await harness.close(BACKGROUND_CONTEXT);
 		}
 	});
 
 	it("gives the same digest again after a compaction of the conversation, and after a reset", async () => {
 		const dir = await mkdtemp(join(root, "digest-"));
-		const storage = await openNodeSqliteStorage(join(dir, "store.sqlite"));
+		const db = await openNodeSqliteDatabase(join(dir, "durable.sqlite"));
+		const storage = await SqliteStorage.open(db);
 		const harness = await Harness.open(storage, { models, registry: createRegistry() }, BACKGROUND_CONTEXT);
-		const db = await openProjectDatabase(dir, 0);
 		const store = await ProjectStore.open(db);
 
 		try {
@@ -123,7 +123,6 @@ describe("the digest", () => {
 			expect(written.map((key) => key.split(":").at(-1))).toEqual(Array(3).fill(written[0]?.split(":").at(-1)));
 			expect(degraded.list()).toEqual([]);
 		} finally {
-			await db.close();
 			await harness.close(BACKGROUND_CONTEXT);
 		}
 	});

@@ -1,14 +1,9 @@
 import { mkdtemp } from "node:fs/promises";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import type { SqliteDatabase } from "@earendil-works/chord/sqlite";
+import { openNodeSqliteDatabase } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
-import {
-	openProjectDatabase,
-	PROJECT_STORE_FILE,
-	ProjectStore,
-	type StoreChange,
-} from "../src/projects/project-store.ts";
+import { ProjectStore, type StoreChange } from "../src/projects/project-store.ts";
 import { root, setUp, tearDown } from "./helpers.ts";
 
 describe("project store", () => {
@@ -18,7 +13,7 @@ describe("project store", () => {
 
 	beforeEach(async () => {
 		await setUp();
-		db = await openProjectDatabase(await mkdtemp(join(root, "project-store-")), 0);
+		db = await openNodeSqliteDatabase(join(await mkdtemp(join(root, "project-store-")), "durable.sqlite"));
 		store = await ProjectStore.open(db);
 		writes = [];
 		store.subscribe((changes) => writes.push(changes));
@@ -68,73 +63,6 @@ describe("project store", () => {
 		await store.write((tx) => tx.removeRule(rule.id));
 
 		expect(writes[1]).toEqual([{ table: "rule", id: rule.id }]);
-	});
-
-	it("opens a store whose rules have no words column, keeps its rules, and stores the words of a new rule", async () => {
-		const dir = await mkdtemp(join(root, "rule-words-"));
-		const raw = new DatabaseSync(join(dir, PROJECT_STORE_FILE));
-		raw.exec(`CREATE TABLE rule (
-			id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, kind TEXT NOT NULL, value TEXT NOT NULL,
-			status TEXT NOT NULL, said_by INTEGER, source INTEGER, thread INTEGER, replaces INTEGER,
-			at INTEGER NOT NULL, "by" TEXT NOT NULL
-		)`);
-		raw.exec(
-			`INSERT INTO rule (name, kind, value, status, at, "by") VALUES ('old', 'domain', 'Old.', 'decided', 1, 'a')`,
-		);
-		raw.close();
-		const oldDb = await openProjectDatabase(dir, 0);
-
-		try {
-			const old = await ProjectStore.open(oldDb);
-
-			const said = await old.write((tx) =>
-				tx.addRule({
-					name: "new",
-					kind: "domain",
-					value: "New.",
-					status: "decided",
-					saidBy: "user",
-					words: "MDM est feminin",
-					at: 2,
-					by: "a",
-				}),
-			);
-
-			expect(await old.rules({})).toEqual([
-				{ id: 1, name: "old", kind: "domain", value: "Old.", status: "decided", saidBy: "user", at: 1, by: "a" },
-				said,
-			]);
-		} finally {
-			await oldDb.close();
-		}
-	});
-
-	it("opens a store whose parleys have no context column, keeps its parleys, and stores the context of a parley", async () => {
-		const dir = await mkdtemp(join(root, "parley-context-"));
-		const raw = new DatabaseSync(join(dir, PROJECT_STORE_FILE));
-		raw.exec(`CREATE TABLE parley (
-			id INTEGER PRIMARY KEY AUTOINCREMENT, slug TEXT NOT NULL UNIQUE, title TEXT NOT NULL, goal TEXT NOT NULL,
-			evidence TEXT, design_sense TEXT, status TEXT NOT NULL, at INTEGER NOT NULL, "by" TEXT NOT NULL
-		)`);
-		raw.exec(
-			`INSERT INTO parley (slug, title, goal, status, at, "by") VALUES ('old', 'Old', 'Keep it.', 'open', 1, 'a')`,
-		);
-		raw.close();
-		const oldDb = await openProjectDatabase(dir, 0);
-
-		try {
-			const old = await ProjectStore.open(oldDb);
-			const parley = { slug: "new", title: "New", goal: "Show it.", status: "open", at: 2, by: "a" } as const;
-			const added = await old.write((tx) => tx.addParley({ ...parley, context: "A `fence`" }));
-
-			expect(await old.parleys()).toEqual([
-				{ id: 1, slug: "old", title: "Old", goal: "Keep it.", status: "open", at: 1, by: "a" },
-				{ ...parley, id: 2, context: "A `fence`" },
-			]);
-			expect(added.context).toBe("A `fence`");
-		} finally {
-			await oldDb.close();
-		}
 	});
 
 	it("rolls a failed write back and tells no listener", async () => {

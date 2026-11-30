@@ -1,6 +1,7 @@
-import { existsSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { request, requestEntry } from "@vzlentin/harness/client";
 import { entriesPath } from "@vzlentin/harness/entries";
 import { statePaths } from "@vzlentin/harness/protocol";
@@ -46,7 +47,7 @@ describe("the projects entry", () => {
 		}
 	});
 
-	it("starts with an empty project.sqlite and leaves store.json as it is when the state directory has no project.sqlite", async () => {
+	it("keeps the project store in the project_ tables of durable.sqlite, and leaves store.json as it is", async () => {
 		const person = { id: 1, name: "Sam" };
 
 		const files = [
@@ -62,13 +63,36 @@ describe("the projects entry", () => {
 			const host = await startHost(name);
 
 			try {
-				expect(existsSync(join(dir, "project.sqlite"))).toBe(true);
 				expect(await send({ type: "person", action: "list" }, name)).toEqual({ persons: [] });
+				expect(await send({ type: "person", action: "add", name: "Ann" }, name)).toEqual({ id: 1, name: "Ann" });
+				expect(readdirSync(dir).filter((file) => file.startsWith("project"))).toEqual([]);
 			} finally {
 				await host.close();
 			}
 
 			expect(readFileSync(store, "utf8")).toBe(text);
+			const db = new DatabaseSync(join(dir, "durable.sqlite"), { readOnly: true });
+
+			try {
+				const tables = db
+					.prepare(
+						"SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'project!_%' ESCAPE '!' ORDER BY name",
+					)
+					.all();
+
+				expect(tables.map((table) => table.name)).toEqual([
+					"project_edge",
+					"project_item",
+					"project_message",
+					"project_parley",
+					"project_person",
+					"project_rule",
+					"project_thread",
+					"project_thread_person",
+				]);
+			} finally {
+				db.close();
+			}
 		}
 	});
 });

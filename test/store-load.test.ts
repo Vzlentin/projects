@@ -1,11 +1,15 @@
-import { existsSync } from "node:fs";
-import { writeFile } from "node:fs/promises";
+import { existsSync, readdirSync } from "node:fs";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { openNodeSqliteDatabase, openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { setEntry } from "@vzlentin/harness/entries";
 import { AGENT_HANDLE, statePaths } from "@vzlentin/harness/protocol";
+import { type TSchema, Type } from "typebox";
 import { Value } from "typebox/value";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
-import { openProjectDatabase, ProjectStore } from "../src/projects/project-store.ts";
+import { ProjectStore } from "../src/projects/project-store.ts";
 import { Message, Person, Rule, Thread } from "../src/protocol/project.ts";
 import { StoreFile } from "../src/protocol/store-file.ts";
 import {
@@ -29,6 +33,42 @@ async function hostedFile(host: string): Promise<StoreFile> {
 
 	return readStores(host);
 }
+
+/** The objects of the SQLite file `path`, in the order of `sqlite_master`. */
+function schemaOf(path: string) {
+	return sqliteRows(path, SchemaObject, "SELECT type, name, tbl_name FROM sqlite_master ORDER BY rowid");
+}
+
+/** The rows of `sqlite_sequence` of the SQLite file `path`, in their order, or none when it has no such table. */
+function sequenceOf(path: string) {
+	const tables = sqliteRows(
+		path,
+		SchemaObject,
+		"SELECT type, name, tbl_name FROM sqlite_master WHERE name = 'sqlite_sequence'",
+	);
+
+	return tables.length === 0
+		? []
+		: sqliteRows(path, SequenceRow, "SELECT name, seq FROM sqlite_sequence ORDER BY rowid");
+}
+
+/** The rows of `sql` in the SQLite file `path`, read with a read-only connection, each parsed with `schema`. */
+function sqliteRows<T extends TSchema>(path: string, schema: T, sql: string) {
+	const db = new DatabaseSync(path, { readOnly: true });
+
+	try {
+		return db
+			.prepare(sql)
+			.all()
+			.map((row) => Value.Parse(schema, { ...row }));
+	} finally {
+		db.close();
+	}
+}
+
+const SchemaObject = Type.Object({ type: Type.String(), name: Type.String(), tbl_name: Type.String() });
+
+const SequenceRow = Type.Object({ name: Type.String(), seq: Type.Integer() });
 
 /** Runs `projects store load <path>` for the host `host`. */
 function load(host: string, path: string) {
@@ -184,12 +224,12 @@ describe("projects store load", { timeout: 60_000 }, () => {
 		}
 	});
 
-	it("writes into an empty project.sqlite, which keeps its ID counters", async () => {
+	it("writes into an empty project store, which keeps its ID counters", async () => {
 		await createHost("load-used");
 		const { dir } = statePaths("load-used");
 		await hostedFile("load-used");
 		const rule = { name: "a", kind: "conduct", value: "A.", status: "open", saidBy: "user", at: 1, by: "cli" } as const;
-		const used = await openProjectDatabase(dir, 0);
+		const used = await openNodeSqliteDatabase(join(dir, "durable.sqlite"));
 
 		try {
 			await (
@@ -204,7 +244,7 @@ describe("projects store load", { timeout: 60_000 }, () => {
 		const path = join(root, "load-used.json");
 		await writeFile(path, JSON.stringify(Value.Create(StoreFile)));
 		expect(await load("load-used", path)).toMatchObject({ code: 0, stderr: "" });
-		const db = await openProjectDatabase(dir, 0);
+		const db = await openNodeSqliteDatabase(join(dir, "durable.sqlite"));
 
 		try {
 			const loaded = await ProjectStore.open(db);
@@ -320,7 +360,6 @@ describe("projects store load", { timeout: 60_000 }, () => {
 				stderr: `${path} has asks or todos: they belong to the harness host, and projects store load does not load them\n`,
 			});
 
-			expect(existsSync(join(dir, "project.sqlite"))).toBe(false);
 			expect(existsSync(join(dir, "durable.sqlite"))).toBe(false);
 		}
 
@@ -331,19 +370,18 @@ describe("projects store load", { timeout: 60_000 }, () => {
 		expect(await hostedFile("asks-target")).toMatchObject({ asks: [], todos: [], callerTodos: [] });
 	});
 
-	it("leaves no project.sqlite and no project.sqlite.import when the write into a new store fails", async () => {
+	it("leaves no durable.sqlite when the write into a new store fails", async () => {
 		await createHost("load-unique");
 		const { dir } = statePaths("load-unique");
 		const parley = { id: 1, slug: "where", title: "Where", goal: "Pick.", status: "open", at: 1, by: "pi-1" } as const;
-		// The parse takes the file, and the UNIQUE slug of project.sqlite refuses it.
+		// The parse takes the file, and the UNIQUE slug of the project store refuses it.
 		const path = join(root, "load-unique.json");
 		await writeFile(path, JSON.stringify({ ...Value.Create(StoreFile), parleys: [parley, { ...parley, id: 2 }] }));
 
 		const failed = await load("load-unique", path);
 		expect(failed).toMatchObject({ code: 1, stdout: "" });
 		expect(failed.stderr).toContain("UNIQUE");
-		expect(existsSync(join(dir, "project.sqlite"))).toBe(false);
-		expect(existsSync(join(dir, "project.sqlite.import"))).toBe(false);
+		expect(readdirSync(dir).filter((name) => name.startsWith("durable"))).toEqual([]);
 	});
 
 	it("loads a file with its items, and the counter takes the highest ID of the items", async () => {
@@ -375,6 +413,61 @@ describe("projects store load", { timeout: 60_000 }, () => {
 		} finally {
 			await host.close();
 		}
+	});
+
+	it("adds to durable.sqlite only objects and ID counters whose names start with project_", async () => {
+		await createHost("load-prefix");
+		const { dir } = statePaths("load-prefix");
+		await mkdir(dir, { recursive: true });
+		const durable = join(dir, "durable.sqlite");
+		const storage = await openNodeSqliteStorage(durable);
+		await storage.close(BACKGROUND_CONTEXT);
+		const before = schemaOf(durable);
+		const counters = sequenceOf(durable);
+
+		const path = join(root, "load-prefix.json");
+		await writeFile(path, JSON.stringify({ ...Value.Create(StoreFile), lastRule: 5, lastItem: 7 }));
+		expect(await load("load-prefix", path)).toMatchObject({ code: 0, stderr: "" });
+
+		expect(sequenceOf(durable)).toEqual([
+			...counters,
+			{ name: "project_rule", seq: 5 },
+			{ name: "project_item", seq: 7 },
+		]);
+
+		const host = await startHost("load-prefix");
+
+		try {
+			const rule = {
+				type: "rule",
+				action: "create",
+				caller: "cli",
+				name: "go",
+				kind: "conduct",
+				value: "Go.",
+			} as const;
+
+			expect(await send(rule, "load-prefix")).toMatchObject({ id: 6 });
+			expect(await send({ type: "item", action: "add", caller: "cli", title: "Next" }, "load-prefix")).toMatchObject({
+				id: 8,
+			});
+		} finally {
+			await host.close();
+		}
+
+		const known = new Set(before.map((object) => `${object.type}:${object.name}`));
+		const added = schemaOf(durable).filter((object) => !known.has(`${object.type}:${object.name}`));
+		expect(added.filter((object) => object.name !== "sqlite_sequence")).not.toEqual([]);
+
+		for (const object of added.filter((found) => found.name !== "sqlite_sequence")) {
+			expect(object.tbl_name).toMatch(/^project_/);
+			expect(object.name).toMatch(/^(sqlite_autoindex_)?project_/);
+		}
+
+		expect(sequenceOf(durable).filter((row) => row.name.startsWith("project_"))).toEqual([
+			{ name: "project_rule", seq: 6 },
+			{ name: "project_item", seq: 8 },
+		]);
 	});
 
 	it("refuses a file that is not a store file before it opens the store", async () => {

@@ -446,7 +446,7 @@ describe("the tools of the store of the project", { timeout: 30_000 }, () => {
 			{ name: "thread", arguments: { action: "list" } },
 		]);
 
-		const store = join(root, "durable-project.sqlite");
+		const store = join(root, "durable-tools.sqlite");
 		const reached = Promise.withResolvers<void>();
 		let harness = await openProjectHost(store, reached.resolve);
 

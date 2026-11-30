@@ -1,7 +1,8 @@
-import { rmSync } from "node:fs";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import * as durable from "@earendil-works/pi-durable";
+import { openNodeSqliteDatabase } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { setEntry } from "@vzlentin/harness/entries";
 import type { Host } from "@vzlentin/harness/host";
 import {
@@ -16,7 +17,7 @@ import {
 import { Value } from "typebox/value";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vite-plus/test";
 import { LabelMove } from "../src/projects/label-migration.ts";
-import { openProjectDatabase, PROJECT_STORE_FILE, ProjectStore } from "../src/projects/project-store.ts";
+import { ProjectStore } from "../src/projects/project-store.ts";
 import { type Edge, ItemList, StagedItem } from "../src/protocol/item.ts";
 import {
 	createHost,
@@ -130,7 +131,7 @@ function sleep(ms: number): Promise<void> {
  * Adds `edge` to the project store of `project`, while no host runs.
  */
 async function addEdge(project: string, edge: Edge): Promise<void> {
-	const db = await openProjectDatabase(statePaths(project).dir, 0);
+	const db = await openNodeSqliteDatabase(join(statePaths(project).dir, "durable.sqlite"));
 
 	try {
 		await (await ProjectStore.open(db)).write((tx) => tx.addEdge(edge));
@@ -140,7 +141,7 @@ async function addEdge(project: string, edge: Edge): Promise<void> {
 }
 
 /**
- * Makes the store of the project a store of the host before the work items: it deletes the project store, with the
+ * Makes the store of the project a store of the host before the work items: it drops the `project_` tables, with the
  * counter of the IDs of items, and writes the records of the children at version 5, where the child of each handle of `todos` serves that todo. Each
  * todo of the root list whose ID is a key of `asks` gets that ask, as an ask with a todo had one before the items.
  */
@@ -183,9 +184,18 @@ async function storeBeforeItems(
 		await store.close(BACKGROUND_CONTEXT);
 	}
 
-	const file = join(statePaths(PROJECT).dir, PROJECT_STORE_FILE);
+	const db = new DatabaseSync(join(statePaths(PROJECT).dir, "durable.sqlite"), { enableForeignKeyConstraints: false });
 
-	for (const path of [file, `${file}-wal`, `${file}-shm`]) rmSync(path, { force: true });
+	try {
+		const tables = db.prepare(
+			"SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'project!_%' ESCAPE '!'",
+		);
+
+		for (const { name } of tables.all()) db.exec(`DROP TABLE "${String(name)}"`);
+		db.exec("DELETE FROM sqlite_sequence WHERE name LIKE 'project!_%' ESCAPE '!'");
+	} finally {
+		db.close();
+	}
 }
 
 describe("the move of the todos of the project to items", { timeout: 60_000 }, () => {
