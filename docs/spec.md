@@ -29,7 +29,7 @@ The entry gives no `catchUp` and no `tasks`.
 
 ### Open
 
-The host calls `open({ harness, root, storage })` of the entry once the store, the root conversation and the workers are there. The entry runs these steps, in order:
+The host calls `open({ harness, root, storage, db })` of the entry once the store, the root conversation and the workers are there. The entry does not use `db`: it keeps its state in `project.sqlite`. The entry runs these steps, in order:
 
 1. It opens `project.sqlite` in the state directory of the host. When `project.sqlite` is not there, it creates an empty one. It never reads `store.json` and never writes it: `projects store load` writes a store file into `project.sqlite` (see [store load](#store-load)).
 2. It moves the open todos of the list of the host agent to work items, once (see [Move of the todos](#move-of-the-todos)).

@@ -100,14 +100,14 @@ export default function projects(options: EntryOptions): Entry {
 		// The project store opens first. The first start then moves the todos of the project to items, and the items that
 		// the children of an old store served to their labels, before any reader of the items or the labels. A worker of
 		// work that ended, such as one that a message resumed, stops at each start.
-		open: async ({ harness, root, storage }) => {
+		open: async (entry) => {
 			// The host is the only writer, so a write never waits for a lock.
 			const store = ProjectStore.open(options.stateDir, 0);
 
 			try {
-				await migrateTodos(harness, store, options.todos, root.id);
-				await migrateLabels(harness, store, options.labelChild);
-				opened = { harness, root, storage, store };
+				await migrateTodos(entry.harness, store, options.todos, entry.root.id);
+				await migrateLabels(entry.harness, store, options.labelChild);
+				opened = { ...entry, store };
 			} catch (error) {
 				store.close();
 				throw error;
