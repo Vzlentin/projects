@@ -32,6 +32,8 @@ const harnessImports: ImportPattern = {
 };
 
 export default defineConfig({
+	// The pre-commit hook in `.vite-hooks/pre-commit` formats and fixes the staged files. CI runs the full check.
+	staged: { "*": "vp check --fix" },
 	fmt: {
 		useTabs: true,
 		printWidth: 120,
