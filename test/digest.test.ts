@@ -9,7 +9,7 @@ import type { InputWrite } from "@vzlentin/harness/entry-api";
 import { errorMessage } from "@vzlentin/harness/protocol";
 import { Value } from "typebox/value";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
-import { digestHook } from "../src/projects/digest.ts";
+import { digestHook, nextDigest } from "../src/projects/digest.ts";
 import { addItem as writeItem } from "../src/projects/items.ts";
 import { ProjectStore } from "../src/projects/project-store.ts";
 import { DigestReply } from "../src/protocol/project.ts";
@@ -59,7 +59,7 @@ describe("the digest", () => {
 			await store.write((tx) => writeItem(tx, { title: "Ship" }, "cli"));
 			const warnings: string[] = [];
 			const degraded = new Degraded((cause) => warnings.push(errorMessage(cause)));
-			const host = { harness, store, host: "digest-failed", degraded };
+			const host = { harness, store, host: "digest-failed", degraded, root: conversation };
 			const hook = digestHook(() => host);
 
 			const failing = async () => {
@@ -83,6 +83,69 @@ describe("the digest", () => {
 		}
 	});
 
+	it("writes and records no digest before an input of a conversation that is not the host agent", async () => {
+		const dir = await mkdtemp(join(root, "digest-"));
+		const db = await openNodeSqliteDatabase(join(dir, "durable.sqlite"));
+		const storage = await SqliteStorage.open(db);
+		const harness = await Harness.open(storage, { models, registry: createRegistry() }, BACKGROUND_CONTEXT);
+		const store = await ProjectStore.open(db);
+
+		try {
+			const agent = await harness.root(BACKGROUND_CONTEXT);
+			const other = await harness.createConversation({ ownership: { kind: "ownerless" } }, BACKGROUND_CONTEXT);
+			await store.write((tx) => writeItem(tx, { title: "Ship" }, "cli"));
+			const host = { harness, store, host: "digest-other", degraded: new Degraded(() => {}), root: agent };
+			const written: InputWrite[] = [];
+
+			await runHook(
+				digestHook(() => host),
+				storage,
+				other,
+				async (write) => void written.push(write),
+			);
+			expect(written).toEqual([]);
+			// With no record of the conversation, its next digest is its first one.
+			expect((await nextDigest(host, String(other.id), undefined))?.count).toBe(1);
+		} finally {
+			await harness.close(BACKGROUND_CONTEXT);
+		}
+	});
+
+	it("gives no degraded state and no warning for a conversation that is not the host agent", async () => {
+		const dir = await mkdtemp(join(root, "digest-"));
+		const db = await openNodeSqliteDatabase(join(dir, "durable.sqlite"));
+		const storage = await SqliteStorage.open(db);
+		const harness = await Harness.open(storage, { models, registry: createRegistry() }, BACKGROUND_CONTEXT);
+		const store = await ProjectStore.open(db);
+
+		try {
+			const agent = await harness.root(BACKGROUND_CONTEXT);
+			const other = await harness.createConversation({ ownership: { kind: "ownerless" } }, BACKGROUND_CONTEXT);
+			await store.write((tx) => writeItem(tx, { title: "Ship" }, "cli"));
+			const warnings: string[] = [];
+			const degraded = new Degraded((cause) => warnings.push(errorMessage(cause)));
+			const host = { harness, store, host: "digest-other-failed", degraded, root: agent };
+			let calls = 0;
+
+			const failing = async () => {
+				calls += 1;
+				throw new Error("Write failed");
+			};
+
+			await runHook(
+				digestHook(() => host),
+				storage,
+				other,
+				failing,
+			);
+			expect(calls).toBe(0);
+			expect(degraded.list()).toEqual([]);
+			expect(warnings).toEqual([]);
+		} finally {
+			await harness.close(BACKGROUND_CONTEXT);
+		}
+	});
+
 	it("gives the same digest again after a compaction of the conversation, and after a reset", async () => {
 		const dir = await mkdtemp(join(root, "digest-"));
 		const db = await openNodeSqliteDatabase(join(dir, "durable.sqlite"));
@@ -95,7 +158,7 @@ describe("the digest", () => {
 			const conversation = await harness.root(BACKGROUND_CONTEXT, { agent });
 			await store.write((tx) => writeItem(tx, { title: "Ship" }, "cli"));
 			const degraded = new Degraded(() => {});
-			const host = { harness, store, host: "digest-head", degraded };
+			const host = { harness, store, host: "digest-head", degraded, root: conversation };
 			const hook = digestHook(() => host);
 			const written: string[] = [];
 			const write = async (entry: InputWrite) => void written.push(entry.key);

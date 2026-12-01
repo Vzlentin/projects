@@ -1,10 +1,10 @@
 /**
  * The projects entry: the work of a project behind the entry API of the host. It serves the persons, threads,
  * messages, rules, parleys, items, the digest, the memory of the host agent and the watch of the project, the `ask`
- * requests with their parleys, the checks of the labels `parley:<slug>` and `item:<id>`, the digest before each input,
- * the contracts of the answered read-backs, and the items that the reports of their workers close. At the open of the
- * host, it opens the project store on the handle of `durable.sqlite` that the host gives, moves an old store to items
- * and labels, and stops the workers of the work that ended.
+ * requests with their parleys, the checks of the labels `parley:<slug>` and `item:<id>`, the digest before each input
+ * of the host agent, the contracts of the answered read-backs, and the items that the reports of their workers close.
+ * At the open of the host, it opens the project store on the handle of `durable.sqlite` that the host gives, moves an
+ * old store to items and labels, and stops the workers of the work that ended.
  */
 import { copyJson, type JsonValue } from "@earendil-works/chord/json";
 import type { Entry, EntryLine, EntryOpen, EntryOptions, EntryRequest } from "@vzlentin/harness/entry-api";

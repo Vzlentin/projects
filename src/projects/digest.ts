@@ -3,12 +3,12 @@
  * the open items with no open need (no `needs` edge to an open item), in ID order; one `+<n> later` line for the open
  * items that it does not show; and one `waiting on:` line with the messages out of the project that wait. An agent
  * gets it only when it changed since its last digest, or when its context lost the last one: after a new head of its
- * context, a head marker of a hosted conversation (a compaction or a reset) or a compaction entry of a Pi session. So it
- * reads a thread or an item only when it needs the words.
+ * context, a head marker of the conversation of the host agent (a compaction or a reset) or a compaction entry of a Pi
+ * session. So it reads a thread or an item only when it needs the words.
  */
 import { createHash } from "node:crypto";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import type { DocumentReader, Harness } from "@earendil-works/pi-durable";
+import type { Conversation, DocumentReader, Harness } from "@earendil-works/pi-durable";
 import type { Degraded } from "@vzlentin/harness/degraded";
 import type { InputHook, InputHookCall } from "@vzlentin/harness/entry-api";
 import { ITEM_MARKS, type WorkItem } from "../protocol/item.ts";
@@ -51,6 +51,8 @@ export type DigestHost = {
 	/** The name of the host, which names the project. */
 	readonly host: string;
 	readonly degraded: Degraded;
+	/** The conversation of the host agent, the only conversation that the input hook gives the digest. */
+	readonly root: Pick<Conversation, "id">;
 };
 
 /**
@@ -111,20 +113,26 @@ export async function recordDigest(harness: Pick<Harness, "commit">, caller: str
 }
 
 /**
- * The input hook of the digest: before each input of a hosted conversation, it writes the digest of the conversation
- * to it, as a passive entry of the kind `harness.digest` with the request ID `input:digest:<count>:<hash>`, then records
- * it. A new head marker of the conversation since its last digest, a compaction or a reset, gives the digest again. The
- * entry goes first, and its request ID makes a repeat after a crash add nothing. It never throws: a failure is a warning
- * and the degraded state `digest-failed` of the conversation, which its next digest that does not fail ends, and the
- * input goes through. `host` is read at each run, so the hook works once the host is open.
+ * The input hook of the digest: before each input of the host agent (the root conversation), it writes the digest of
+ * the conversation to it, as a passive entry of the kind `harness.digest` with the request ID
+ * `input:digest:<count>:<hash>`, then records it. A new head marker of the conversation since its last digest, a
+ * compaction or a reset, gives the digest again. The entry goes first, and its request ID makes a repeat after a crash
+ * add nothing. It never throws: a failure is a warning and the degraded state `digest-failed` of the conversation,
+ * which its next digest that does not fail ends, and the input goes through. A child and each other hosted conversation
+ * get no digest. `host` is read at each run, so the hook works once the host is open.
  */
 export function digestHook(host: () => DigestHost): InputHook {
 	return { kind: "digest", run: (call) => writeDigest(host(), call) };
 }
 
-/** Writes the digest of `conversation`, whose newest head is `head`, with `write`, as `digestHook` describes. */
+/**
+ * Writes the digest of `conversation`, whose newest head is `head`, with `write`, as `digestHook` describes. It does
+ * nothing when `conversation` is not the root conversation.
+ */
 async function writeDigest(host: DigestHost, call: InputHookCall): Promise<void> {
 	const { conversation, head } = call;
+
+	if (conversation !== String(host.root.id)) return;
 
 	await host.degraded.guard("digest-failed", conversation, "digest: ", async () => {
 		const digest = await nextDigest(host, conversation, head);

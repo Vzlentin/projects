@@ -22,6 +22,7 @@ import {
 } from "../src/protocol/project.ts";
 import type { Replies } from "../src/protocol/requests.ts";
 import {
+	agentTurn,
 	answerOf,
 	cellResults,
 	cli,
@@ -1030,7 +1031,7 @@ describe("the store of the project", { timeout: 30_000 }, () => {
 		}
 	});
 
-	it("writes the digest into the conversation of a child before its spawn and its send, only when it changed", async () => {
+	it("writes the digest into the conversation of the host agent before its input, and none into a child before its spawn and its send", async () => {
 		const project = "digest-child";
 		const digests = await newHost(project);
 
@@ -1042,11 +1043,11 @@ describe("the store of the project", { timeout: 30_000 }, () => {
 				await send({ type: "thread", action: "add", topic: "Scope", persons: [sam.id] }, project),
 			);
 
-			const draft = await logAt(project, thread.id, "user", 1_000, "The scope.");
+			await logAt(project, thread.id, "user", 1_000, "The scope.");
 			const waiting = "board of digest-child: 0 open\nwaiting on: Sam (Scope, draft not sent)";
 			const child = await spawnAs("digest-test", "Digest one", { notify: false, host: project });
 			await answerOf(child.handle, project);
-			expect(contexts.get("Digest one")).toEqual([waiting, "Digest one"]);
+			expect(contexts.get("Digest one")).toEqual(["Digest one"]);
 
 			const line = {
 				type: "send",
@@ -1058,19 +1059,11 @@ describe("the store of the project", { timeout: 30_000 }, () => {
 
 			await send({ ...line, requestId: "two", message: "Digest two" }, project);
 			await answerOf(child.handle, project);
-			expect(contexts.get("Digest two")).toEqual([waiting, "Digest one", "Digest two"]);
+			expect(contexts.get("Digest two")).toEqual(["Digest one", "Digest two"]);
 
-			const mark = { type: "message", action: "mark", caller: "cli", message: draft.id, state: "dropped" } as const;
-			await send(mark, project);
-			await send({ ...line, requestId: "three", message: "Digest three" }, project);
-			await answerOf(child.handle, project);
-			expect(contexts.get("Digest three")).toEqual([
-				waiting,
-				"Digest one",
-				"Digest two",
-				"board of digest-child: 0 open\nwaiting on: none",
-				"Digest three",
-			]);
+			await agentTurn("Digest agent", project);
+			const agent = contexts.get("Digest agent") ?? [];
+			expect(agent.slice(-2)).toEqual([waiting, "Digest agent"]);
 		} finally {
 			await digests.close();
 		}
