@@ -6,7 +6,6 @@
 - Toolchain: Vite+ (`vite-plus`, the `vp` command).
 - Lint: Oxlint with the anti-slop plugin, vendored in `tools/oxlint/anti-slop/` (see its `UPSTREAM.md`). Keep it equal to the copy in harness.
 - Two npm packages, released together with one version: `@vzlentin/projects` and `@vzlentin/pi-projects` (`pi/`), which depends on `@vzlentin/projects` at the exact same version.
-- `@vzlentin/harness` is a Git dependency pinned to a commit, as in workflows. Move the pin when this repository needs a newer harness.
-- Pin dependency versions exactly. The `@earendil-works/*` versions equal those of harness: change them together.
+- Dependency versions are pinned exactly, except `@vzlentin/harness`: a Git SHA during development, and a registry range for a release (`.github/scripts/harness-range.sh` fails the publish job otherwise). The `@earendil-works/*` versions equal those of harness: change them together.
 - Never run `npm link` or `npm install` in `pi/`.
 - `pi/` files import `../src`, `../dist` and `@vzlentin/harness` only for types, and load modules at runtime from the installed `@vzlentin/projects` (`pi/index.ts`). A module they need must be in the root `exports`. `pi/entry.js` stays plain JavaScript, so the host loads the entry natively.
