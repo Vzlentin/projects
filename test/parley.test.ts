@@ -20,9 +20,11 @@ import {
 	answer,
 	framed,
 	OPTIONS,
+	pageStatus,
 	round,
 	send,
 	sendLine,
+	servePage,
 	setUp,
 	spawnWithId,
 	startHost,
@@ -383,6 +385,23 @@ describe("asks and parleys", { timeout: 30_000 }, () => {
 		const sensed = Value.Parse(Parley, await send({ ...end, slug: "dropped-sense" }));
 		expect(sensed).toMatchObject({ status: "dropped", design_sense: "One writer." });
 		expect((await readParley("dropped-sense")).asks.map((ask) => ask.state)).toEqual(["dropped", "dropped"]);
+	});
+
+	it("unserves only the page of the parley that ends, and refuses a new serve of it", async () => {
+		for (const slug of ["page-dropped", "page-kept"]) {
+			await round("pi-1", { slug, title: "Which page", goal: "Show the page." }, [{ title: "Which page" }]);
+		}
+
+		const child = await spawnWithId("pi-pages");
+		const dropped = await servePage(child.id, "dropped", "page-dropped");
+		const kept = await servePage(child.id, "kept", "page-kept");
+		expect([await pageStatus(dropped), await pageStatus(kept)]).toEqual([200, 200]);
+
+		await send({ type: "parley", action: "end", caller: "pi-1", slug: "page-dropped", status: "dropped" });
+		expect([await pageStatus(dropped), await pageStatus(kept)]).toEqual([404, 200]);
+		await expect(servePage(child.id, "again", "page-dropped")).rejects.toThrow(
+			"Parley page-dropped is dropped: an agent cannot serve it",
+		);
 	});
 
 	it("replaces the question of an open ask with a round that names it, and keeps its number", async () => {

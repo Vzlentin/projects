@@ -1,13 +1,13 @@
 /**
- * The stops of the workers of the work of the project: the workers of a parley or an item that ended, but the worker
- * whose report ended it. The agent that ended the work stops after its turn.
+ * The stops of the work of the project: the workers of a parley or an item that ended, but the worker whose report ended
+ * it, and the pages of a parley that ended. The agent that ended the work stops after its turn.
  */
 import type { EntryHandles } from "@vzlentin/harness/entry-api";
-import type { WorkerId, Worker } from "@vzlentin/harness/protocol";
+import { refParts, type WorkerId, type Worker } from "@vzlentin/harness/protocol";
 import { type WorkReader, workState } from "./work-state.ts";
 
 /** What the stops of the workers use of the host. */
-export type WorkStopHost = Pick<EntryHandles, "liveWorkers" | "stop" | "stopAfterTurn" | "warn"> & {
+export type WorkStopHost = Pick<EntryHandles, "liveWorkers" | "stop" | "stopAfterTurn" | "unserve" | "warn"> & {
 	/** The project store, with the parleys and the items. */
 	readonly store: WorkReader;
 };
@@ -29,7 +29,8 @@ export function afterTurn(caller: string): WorkTrigger {
 
 /**
  * Stops the live workers of each label of `labels`, and awaits them, but the worker of `by`: a spared worker keeps
- * running, and an agent that stops after its turn is not awaited. A failed stop is a warning.
+ * running, and an agent that stops after its turn is not awaited. Then it stops the serve of the folders of each label
+ * `parley:<slug>` of `labels`. A failed stop is a warning.
  */
 export async function stopWork(host: WorkStopHost, labels: readonly string[], by?: WorkTrigger): Promise<void> {
 	if (labels.length === 0) return;
@@ -45,6 +46,16 @@ export async function stopWork(host: WorkStopHost, labels: readonly string[], by
 			if (action === "after-turn" && worker.kind === "agent") void host.stopAfterTurn(worker).catch(host.warn);
 			else await host.stop(worker).catch(host.warn);
 		}
+	} catch (cause) {
+		host.warn(cause);
+	}
+
+	const parleys = labels.filter((label) => refParts(label).kind === "parley");
+
+	if (parleys.length === 0) return;
+
+	try {
+		await host.unserve(parleys);
 	} catch (cause) {
 		host.warn(cause);
 	}

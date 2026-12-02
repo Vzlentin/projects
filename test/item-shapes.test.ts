@@ -3,7 +3,21 @@ import { AskList, AskWrite, Parley, ParleyAsks } from "@vzlentin/harness/protoco
 import { Value } from "typebox/value";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 import { ItemList, StagedItem } from "../src/protocol/item.ts";
-import { answer, framed, OPTIONS, round, send, setUp, startHost, tearDown, untilContract, VIEW } from "./helpers.ts";
+import {
+	answer,
+	framed,
+	OPTIONS,
+	pageStatus,
+	round,
+	send,
+	servePage,
+	setUp,
+	spawnWithId,
+	startHost,
+	tearDown,
+	untilContract,
+	VIEW,
+} from "./helpers.ts";
 
 let host: Host | undefined;
 
@@ -222,6 +236,19 @@ describe("the items of a contract end it", { timeout: 30_000 }, () => {
 		await set(first, "dropped");
 		await set(second, "dropped");
 		expect(await parleyOf("all-dropped")).toMatchObject({ status: "dropped", by: "cli" });
+	});
+
+	it("unserves the page of the contract that its last item ends, but not when an item that it does not shape closes", async () => {
+		const [item = 0] = await contractOf("page-contract", "Page part");
+		const other = await add("Not of the contract");
+		const child = await spawnWithId("pi-contract-page");
+		const page = await servePage(child.id, "contract", "page-contract");
+
+		await set(other.id, "done");
+		expect(await pageStatus(page)).toBe(200);
+		await set(item, "done");
+		expect(await parleyOf("page-contract")).toMatchObject({ status: "done" });
+		expect(await pageStatus(page)).toBe(404);
 	});
 
 	it("does not reopen the contract when its item goes back to open", async () => {

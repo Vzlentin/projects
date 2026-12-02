@@ -49,6 +49,7 @@ export type ProjectsHost = Pick<
 	| "workersChange"
 	| "stop"
 	| "stopAfterTurn"
+	| "unserve"
 > &
 	Omit<EntryOpen, "db"> & {
 		/** The memory of the host agent, for the `memory` requests. */

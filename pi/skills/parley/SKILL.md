@@ -24,7 +24,7 @@ The user takes many decisions each day, on many systems. Brief him like an execu
 
 Put wiki links into the view of each ask to the notes that the vault already holds on the topic. Make a page only when the user asks for it.
 
-To make a page, load `artifacts`. Build the page from the text of the `parley` tool: one choice for each ask, and each view as real HTML. Then ask the harness to serve the folder.
+To make a page, load `artifacts`. Build the page from the text of the `parley` tool: one choice for each ask, and each view as real HTML. Then serve the folder with `harness serve --parley <slug> <folder>`. The page stops when the parley ends.
 
 ## Rules
 

@@ -640,6 +640,27 @@ export async function untilState(handle: string, state: string): Promise<void> {
 	await vi.waitFor(async () => expect(await stateOf(handle)).toBe(state), { timeout: 10_000 });
 }
 
+/**
+ * Serves a new folder `name` with an `index.html` as the conversation `caller`, with the label of the parley `slug`, and
+ * gives the link of its page.
+ */
+export async function servePage(caller: string, name: string, slug: string): Promise<string> {
+	const dir = join(await mkdtemp(join(root, "sites-")), name);
+	await mkdir(dir);
+	await writeFile(join(dir, "index.html"), "<!doctype html>\n<title>page</title>\n<p>page</p>\n");
+	const { urls } = await send({ type: "serve", caller, dir, serves: { parley: slug } });
+	const [link] = urls;
+
+	if (link === undefined) throw new Error(`no link for ${dir}`);
+
+	return link;
+}
+
+/** The HTTP status of the page at `link`. */
+export async function pageStatus(link: string): Promise<number> {
+	return (await fetch(link)).status;
+}
+
 /** What the pi-durable test hosts report, such as a structured output that does not match the tool's schema. */
 export const reports: unknown[] = [];
 
