@@ -93,7 +93,12 @@ async function roundIn(
 		frame === undefined
 			? undefined
 			: await store.write(async (stx) => {
-					const framed = await frameParley(stx, frame, { at, by, reframe: round.asks.length === 0 });
+					const framed = await frameParley(stx, frame, {
+						at,
+						by,
+						reframe: round.asks.length === 0,
+						named: namedParley(current),
+					});
 
 					if (round.item !== undefined) {
 						await writeEdge(stx, { from: `parley:${framed.slug}`, kind: "shapes", to: `item:${round.item}` }, by);
@@ -447,14 +452,20 @@ function framedFields(parley: Omit<OpenParley, "id">): readonly unknown[] {
 
 /**
  * Writes the open parley of the frame `frame` in `tx`, at `at` by the caller `by`, and gives it: a new parley with the
- * next ID for a new slug, or the known parley with the fields of the frame. With `reframe`, the round has no asks: a
- * new slug makes the parley, and a known slug must name an open parley and change its title, goal, context, evidence or
- * design sense.
+ * next ID for a new slug, or the known parley with the fields of the frame. The ID of a new parley is above `named`,
+ * the highest parley ID that an ask names, so that no ask of another parley comes into it. With `reframe`, the round
+ * has no asks: a new slug makes the parley, and a known slug must name an open parley and change its title, goal,
+ * context, evidence or design sense.
  */
 async function frameParley(
 	tx: StoreTx,
 	frame: RoundFrame,
-	{ at, by, reframe }: { readonly at: number; readonly by: string; readonly reframe: boolean },
+	{
+		at,
+		by,
+		reframe,
+		named,
+	}: { readonly at: number; readonly by: string; readonly reframe: boolean; readonly named: number },
 ): Promise<OpenParley> {
 	const { slug } = frame;
 	const existing = await tx.findParleyBySlug(slug);
@@ -483,7 +494,12 @@ async function frameParley(
 		throw new Error(unchanged);
 	}
 
-	if (found === undefined) return { ...parley, id: (await tx.addParley(parley)).id };
+	if (found === undefined) {
+		await tx.raiseLastParley(named);
+
+		return { ...parley, id: (await tx.addParley(parley)).id };
+	}
+
 	await tx.putParley({ ...parley, id: found.id });
 
 	return { ...parley, id: found.id };
@@ -561,6 +577,11 @@ async function resolveAsk<T extends Ask>(
 	if (ask === undefined) throw new Error(`Parley ${parley.slug} has no ask ${ref.n}`);
 
 	return ask;
+}
+
+/** The highest parley ID that an ask of `asks` names, or 0 when no ask has a parley. */
+function namedParley(asks: readonly Ask[]): number {
+	return Math.max(0, ...asks.flatMap((ask) => (ask.parley === undefined ? [] : [ask.parley.id])));
 }
 
 /** The highest number of the asks of the parley `id`, or 0 when it has none. */

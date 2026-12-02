@@ -8,9 +8,9 @@ import { statePaths } from "@vzlentin/harness/protocol";
 import { Value } from "typebox/value";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import { PROJECTS_PROTOCOL_VERSION } from "../src/projects/index.ts";
-import { RuleList } from "../src/protocol/project.ts";
+import { ParleyAsks, RuleList } from "../src/protocol/project.ts";
 import { StoreFile } from "../src/protocol/store-file.ts";
-import { createHost, send, setUp, startHost, tearDown } from "./helpers.ts";
+import { createHost, newHost, send, setUp, startHost, tearDown } from "./helpers.ts";
 
 beforeEach(setUp);
 
@@ -93,6 +93,40 @@ describe("the projects entry", () => {
 			} finally {
 				db.close();
 			}
+		}
+	});
+
+	it("gives a new parley an ID that no ask names, also when the project store starts empty beside old asks", async () => {
+		const name = "parley-ids";
+		const old = { slug: "old-queue", title: "Old queue", goal: "Clear the queue." };
+		let host = await newHost(name);
+
+		try {
+			await send({ type: "ask", action: "round", caller: "pi-1", parley: old, asks: [{ title: "Old" }] }, name);
+		} finally {
+			await host.close();
+		}
+
+		// The asks stay in the document of the host, and the project store starts with no parley.
+		const db = new DatabaseSync(join(statePaths(name).dir, "durable.sqlite"));
+
+		try {
+			db.exec("DELETE FROM project_parley; DELETE FROM sqlite_sequence WHERE name = 'project_parley'");
+		} finally {
+			db.close();
+		}
+
+		host = await startHost(name);
+
+		try {
+			const parley = { slug: "new-queue", title: "New queue", goal: "Clear the queue." };
+			await send({ type: "ask", action: "round", caller: "pi-1", parley, asks: [{ title: "New" }] }, name);
+			const read = Value.Parse(ParleyAsks, await send({ type: "parley", action: "read", slug: "new-queue" }, name));
+
+			expect(read.asks.map((ask) => [ask.title, ask.parley])).toEqual([["New", { id: 2, n: 1 }]]);
+			expect(read.parley.id).toBe(2);
+		} finally {
+			await host.close();
 		}
 	});
 });

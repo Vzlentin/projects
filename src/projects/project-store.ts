@@ -21,7 +21,7 @@ import { type Author, Message, Parley, Person, Rule, type RuleFilter, Thread } f
 import { FileMessage, OutFileMessage } from "../protocol/store-file.ts";
 
 /** A table whose last ID `sqlite_sequence` keeps and the store reads or sets. */
-type SequenceTable = "project_rule" | "project_item";
+type SequenceTable = "project_rule" | "project_parley" | "project_item";
 
 /**
  * The tables. An author that is `user` is NULL in its person column. The evidence of a parley is a JSON array of texts.
@@ -256,6 +256,11 @@ export class StoreReader {
 		return (await this.#sequence("project_rule")) ?? 0;
 	}
 
+	/** The highest ID that a parley had, or 0 when no parley was added. */
+	async lastParley(): Promise<number> {
+		return (await this.#sequence("project_parley")) ?? 0;
+	}
+
 	/** The parleys, in ID order. */
 	async parleys(): Promise<Parley[]> {
 		return this.#parleys(`SELECT ${PARLEY_COLUMNS} FROM project_parley ORDER BY id`);
@@ -488,6 +493,11 @@ export class StoreTx extends StoreReader {
 	/** Makes `last` the highest ID that a rule had, when it is higher. */
 	async raiseLastRule(last: number): Promise<void> {
 		if (last > (await this.lastRule())) await this.#setSequence("project_rule", last);
+	}
+
+	/** Makes `last` the highest ID that a parley had, when it is higher. */
+	async raiseLastParley(last: number): Promise<void> {
+		if (last > (await this.lastParley())) await this.#setSequence("project_parley", last);
 	}
 
 	/** Adds the parley `parley`, with the next ID when it has none, and gives it. */
