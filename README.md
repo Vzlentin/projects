@@ -36,6 +36,8 @@ Use one of the two, not both. When `entries.json` names the entry and pi-project
 
 To update with Pi: `pi update --extensions`, then `/reload`. The stack releases harness first, then workflows and projects, each with a harness version that takes the new one.
 
+On `main`, projects pins harness to a Git commit in `package.json`. To build the stack from main, see [Build the stack from main](https://github.com/Vzlentin/harness#build-the-stack-from-main).
+
 ## Use
 
 - `projects`: the CLI of the store, with `rule`, `item`, `parley` and `store load`. `projects` with no command prints the usage.
