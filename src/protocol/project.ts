@@ -494,16 +494,29 @@ function parleyAnswerLine(parley: Parley, asks: readonly Ask[]): string {
 	return `[${parley.slug}] ${parts.join(" ")}`;
 }
 
-/** The lines of the options of `ask`, each `- <key> · <label>` with its gains and its costs. */
-function optionLines(ask: Ask): string {
-	return (ask.options ?? [])
-		.map((option) => {
-			const gains = option.gains === undefined ? undefined : `gains: ${option.gains.join("; ")}`;
-			const costs = option.costs === undefined ? undefined : `costs: ${option.costs.join("; ")}`;
+/**
+ * The blocks of the options of `ask`. Each option is a line `- <key> · <label>` with its gains and its costs. Options
+ * without a view that follow each other share one block. An option with a view ends its block, and its view is the next
+ * block.
+ */
+function optionBlocks(ask: Ask): string[] {
+	const blocks: string[] = [];
+	let lines: string[] = [];
 
-			return `- ${fieldsText([option.key, option.label, gains, costs])}`;
-		})
-		.join("\n");
+	for (const option of ask.options ?? []) {
+		const gains = option.gains === undefined ? undefined : `gains: ${option.gains.join("; ")}`;
+		const costs = option.costs === undefined ? undefined : `costs: ${option.costs.join("; ")}`;
+
+		lines.push(`- ${fieldsText([option.key, option.label, gains, costs])}`);
+
+		if (option.view === undefined) continue;
+		blocks.push(lines.join("\n"), option.view);
+		lines = [];
+	}
+
+	if (lines.length > 0) blocks.push(lines.join("\n"));
+
+	return blocks;
 }
 
 /** The head of `ask` in the text of its parley: `<n>. <title>`, with a question mark when the title has none. */
@@ -513,21 +526,16 @@ function askHead(ask: Ask): string {
 
 /**
  * The blocks of `ask` in the text of its parley. An open ask: its head with its plan and ` (my call)` for a my call,
- * then its view, then its options. An answered ask: its head with its answer and its label, then each of the words of
- * the user. A dropped ask: its head and `dropped`.
+ * then its view, then its options with their views. An answered ask: its head with its answer and its label, then each
+ * of the words of the user. A dropped ask: its head and `dropped`.
  */
 function askBlocks(ask: Ask): string[] {
 	switch (ask.state) {
 		case "open": {
 			const plan = ask.plan === undefined ? "" : ` Plan ${ask.plan}`;
 			const call = ask.kind === "my call" ? " (my call)" : "";
-			const options = optionLines(ask);
 
-			return [
-				`${askHead(ask)}${plan}${call}`,
-				...(ask.view === undefined ? [] : [ask.view]),
-				...(options === "" ? [] : [options]),
-			];
+			return [`${askHead(ask)}${plan}${call}`, ...(ask.view === undefined ? [] : [ask.view]), ...optionBlocks(ask)];
 		}
 
 		case "answered":

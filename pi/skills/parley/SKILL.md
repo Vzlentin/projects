@@ -13,7 +13,7 @@ The user takes many decisions each day, on many systems. Brief him like an execu
 
 - BLUF, then Minto's pyramid principle.
 - Start each round with the rundown: what is true today, concretely, as a `show-me` view. Give it as the `context` of the round: the text of the parley shows it above the asks, and a round with a new `context` replaces it. From the second round, the rundown includes the design as its nouns, in one view: its objects, stores, agents, prompts and steps. The calls come after it.
-- After a `round` or a `read` of the `parley` tool, paste its text in your answer, word for word. Add no summary line for an ask, and change no word. Each call with options needs a `view`. The view shows the situation that the decision changes: what is true now, how it works and where it breaks, with files, lines and real data, drawn with `show-me`. It never lists, sums up or compares the options, because they print below it. Each option gives what it gains and costs, in outcomes and numbers, not code. Write each option label so that it stands alone: the label of the chosen option becomes the line of the contract, so name what the option does, never the key of another option.
+- After a `round` or a `read` of the `parley` tool, paste its text in your answer, word for word. Add no summary line for an ask, and change no word. Each call with options needs a `view`. The view shows the situation that the decision changes: what is true now, how it works and where it breaks, with files, lines and real data, drawn with `show-me`. It never lists, sums up or compares the options, because they print below it. Each option of a your call has its own `view`, drawn with `show-me`: the situation after that option, printed under its line. All the views of one ask tell the same story in the same shape, so they differ only where the system differs. A my call needs an option view only for its plan option. Each option gives what it gains and costs, in outcomes and numbers, not code. Write each option label so that it stands alone: the label of the chosen option becomes the line of the contract, so name what the option does, never the key of another option.
 - Plain language. Define each term on first use.
 - When the user thinks aloud, or says that a question is still open, do not answer with a design. Say back what you heard, in his words and in 5 lines at most, and ask one question. Add no noun that he did not use. Propose a design when he asks for one, or after he confirms what you said back.
 - At most 5 open calls at a time. The others wait their turn.
@@ -24,7 +24,7 @@ The user takes many decisions each day, on many systems. Brief him like an execu
 
 Put wiki links into the view of each ask to the notes that the vault already holds on the topic. Make a page only when the user asks for it.
 
-To make a page, load `artifacts`. Build the page from the text of the `parley` tool: one choice for each ask, and each view as real HTML. Then serve the folder with `harness serve --parley <slug> <folder>`. The page stops when the parley ends.
+To make a page, load `artifacts`. Build the page from the text of the `parley` tool: one choice for each ask, each view as real HTML, and each option view as real HTML under its option. Then serve the folder with `harness serve --parley <slug> <folder>`. The page stops when the parley ends.
 
 ## Rules
 

@@ -92,7 +92,7 @@ The user answers a parley with a line such as \`[<slug>] 1a 3:"own words" 4b:"a 
 - \`<n>:"<words>"\` is \`{ ask: n, answer: own, label, words: [<words>] }\`, with a short label of the words.
 - \`?<n>\` writes nothing: explain n first.
 - \`ok\` is \`{ ask: n, answer: <plan> }\` for each open my call n that the line does not name, and \`{ ask: n, answer: ok }\` for the open read-back n.
-A parley prints as blocks separated by blank lines: \`# <title>\`, its context, then each ask. An open ask prints as \`<n>. <title>? Plan <key> (my call)\`, then its view word for word, then each option as \`- <key> · <label> · gains: … · costs: …\`. An answered ask prints as \`<n>. <title>? <answer> · <label>\`, then the words of the user, and a dropped ask as \`<n>. <title>? dropped\`. Its last line is the answer line of an open parley, \`[<slug>]\` with \`<n><plan>\` for each open your call and ok, or \`harness parley show <slug>\`. After an answer come your open todos of its asks, such as \`○ 3 Save to the vault: <title>\`.`;
+A parley prints as blocks separated by blank lines: \`# <title>\`, its context, then each ask. An open ask prints as \`<n>. <title>? Plan <key> (my call)\`, then its view word for word, then each option as \`- <key> · <label> · gains: … · costs: …\`, with the view of the option word for word as the next block. An answered ask prints as \`<n>. <title>? <answer> · <label>\`, then the words of the user, and a dropped ask as \`<n>. <title>? dropped\`. Its last line is the answer line of an open parley, \`[<slug>]\` with \`<n><plan>\` for each open your call and ok, or \`harness parley show <slug>\`. After an answer come your open todos of its asks, such as \`○ 3 Save to the vault: <title>\`.`;
 
 export const ITEM_TOOL_DESCRIPTION = `Keep the work items of the project. An item is a piece of work: a title, a text that says what to build, and a state, ${oneOf(ITEM_STATES)}. Its edges link it to the parleys that shape it, the agents and runs that serve it, the commits that landed it, and the items that it needs.
 The agent that talks with the user keeps the board true: it adds, rewords, closes, drops and links items from what the chat shows. A message to a person stays a thread draft, not an item.
@@ -209,6 +209,9 @@ export function projectToolSchemas(typebox: Pick<typeof TypeBox, "Type">) {
 									label: Type.String({ description: PLAIN_RULE }),
 									gains: Type.Optional(Type.Array(Type.String({ description: PLAIN_RULE }))),
 									costs: Type.Optional(Type.Array(Type.String({ description: PLAIN_RULE }))),
+									view: Type.Optional(
+										Type.String({ pattern: "\\S", description: "The situation after this option, in Markdown" }),
+									),
 								}),
 							),
 						),

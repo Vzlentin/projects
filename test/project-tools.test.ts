@@ -372,6 +372,30 @@ describe("the tools of the store of the project", { timeout: 30_000 }, () => {
 		expect(cellResults.get(prompt)).toEqual([`${id} · Tag it? · own · Yes\nThe tag \`v1\`\n`]);
 	});
 
+	it("prints the view of an option under its line, and an option without a view as one line", async () => {
+		const prompt = "Task:\nShow the option views";
+		const after = "After a:\n\n```\nstore -> host\n```";
+
+		const options = [
+			{ key: "a", label: "In the store", gains: ["One writer"], view: after },
+			{ key: "b", label: "In files" },
+			{ key: "c", label: "In memory" },
+		];
+
+		const asks = [{ title: "Where", kind: "your call", options, plan: "a", view: "The asks live in files." }];
+
+		scripts.set(prompt, [
+			{ name: "parley", arguments: { action: "round", slug: "views", title: "Views", goal: "Pick.", asks } },
+			{ name: "parley", arguments: { action: "read", slug: "views" } },
+		]);
+
+		const handle = handleOf(await cli(["spawn", "--prompt", "Show the option views"]));
+		await cli(["wait", handle]);
+		const text = `# Views\n\n1. Where? Plan a\n\nThe asks live in files.\n\n- a · In the store · gains: One writer\n\n${after}\n\n- b · In files\n- c · In memory\n\n[views] 1a\n`;
+
+		expect(cellResults.get(prompt)).toEqual([text, text]);
+	});
+
 	it("adds, sets, lists, reads and links work items with the item tool, for a child", async () => {
 		const parley = { slug: "items-tool", title: "Items", goal: "Shape it." };
 		await send({ type: "ask", action: "round", caller: "khan", parley, asks: [{ title: "Which?" }] });
