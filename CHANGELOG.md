@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.0.2](https://github.com/Vzlentin/projects/compare/v0.0.1...v0.0.2) (2026-12-05)
+
+
+### Features
+
+* print the view of each option of a parley ([df95035](https://github.com/Vzlentin/projects/commit/df95035b28831c76721139f226787a1379cf3db6))
+* stop serving the pages of a parley when the parley ends ([fa75e70](https://github.com/Vzlentin/projects/commit/fa75e701512ac4a9cc1dc402b5cb0d5fae00ed11))
+
+
+### Bug Fixes
+
+* give a new parley an ID that no ask names ([54111e2](https://github.com/Vzlentin/projects/commit/54111e275462fee6064c0e67859f6d67d5bdbfb1))
+* give the board digest from the input hook only to the host agent ([cb22eb8](https://github.com/Vzlentin/projects/commit/cb22eb855fc025c7b81c33fa62e51690c75da69c))
+
 ## 0.0.1 (2026-11-30)
 
 
