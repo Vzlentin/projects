@@ -1,5 +1,5 @@
 /**
- * The tools of the store of the project, `thread`, `rule`, `parley` and `item`: their descriptions, their schemas and
+ * The tools of the store of the project, `thread`, `rule`, `parley`, `item` and `repository`: their descriptions, their schemas and
  * their runners, which the host and the Pi extension register.
  */
 import type { JsonValue } from "@earendil-works/chord/json";
@@ -30,6 +30,9 @@ import {
 	itemText,
 	NEEDS_YOU_MARK,
 	Ref,
+	Repository,
+	RepositoryList,
+	repositoryLine,
 	StagedItem,
 } from "./protocol/item.ts";
 import {
@@ -96,13 +99,19 @@ A parley prints as blocks separated by blank lines: \`# <title>\`, its context, 
 
 export const ITEM_TOOL_DESCRIPTION = `Keep the work items of the project. An item is a piece of work: a title, a text that says what to build, and a state, ${oneOf(ITEM_STATES)}. Its edges link it to the parleys that shape it, the agents and runs that serve it, the commits that landed it, and the items that it needs.
 The agent that talks with the user keeps the board true: it adds, rewords, closes, drops and links items from what the chat shows. A message to a person stays a thread draft, not an item.
-- add: add an open item with \`title\`, and \`text\` when you give it.
-- set: change the \`title\`, the \`text\` or the \`state\` of the item \`id\`.
+- add: add an open item with \`title\`, and \`text\` and \`repository\` when you give them. Without \`repository\`, the item takes the only repository of the project when it has exactly one.
+- set: change the \`title\`, the \`text\`, the \`repository\` or the \`state\` of the item \`id\`. A \`repository\` of "" clears it.
 - list: the items in the state \`state\`, default open, in ID order.
 - read: the item \`id\`, its text and its edges, with the \`needs\` edges of the items that need it.
 - link: add the edge \`from\` \`kind\` \`to\`, where \`kind\` is ${oneOf(EDGE_KINDS)}, and one end is \`item:<id>\`. The other end is \`run:<run ID>\`, \`parley:<slug>\`, \`commit:<sha>\`, or \`item:<id>\` for \`needs\`: \`item:<a> needs item:<b>\` says that a waits for b. An open item can need another item, but not itself, and the needs edges make no cycle. A run serves one item. An agent serves an item through its label: spawn it with \`serves: { item: <id> }\`, and it stops when the item is done or dropped.
 The host works out the stage of each item: ${oneOf(ITEM_STAGES)}.
-Each item prints as \`<mark> <id> <stage> <title>\`: ${ITEM_STATES.map((state) => `${ITEM_MARKS[state]} ${state}`).join(", ")}, or \`${NEEDS_YOU_MARK}\` when the item needs the user. Each edge prints as \`<from> <kind> <to>\`.`;
+\`repository\` names a repository of the project (see the \`repository\` tool): the one that the work lands in. An item whose work spans repositories has none.
+Each item prints as \`<mark> <id> <stage> [<repository>] <title>\`, without \`[<repository>]\` when it has none: ${ITEM_STATES.map((state) => `${ITEM_MARKS[state]} ${state}`).join(", ")}, or \`${NEEDS_YOU_MARK}\` when the item needs the user. Each edge prints as \`<from> <kind> <to>\`.`;
+
+export const REPOSITORY_TOOL_DESCRIPTION = `List the repositories of the project, and add one. A repository is a name and the path of the top level of a Git checkout. A work item names the repository that its work lands in.
+- add: add the repository \`name\` at \`path\`. A relative path resolves against the directory of the host.
+- list: the repositories, in name order.
+Each repository prints as \`<name> <path>\`.`;
 
 /**
  * The parameters and the output schemas of the tools of the store of the project, built with the caller's TypeBox
@@ -275,6 +284,9 @@ export function projectToolSchemas(typebox: Pick<typeof TypeBox, "Type">) {
 			from: text("link: the end the edge comes from, such as parley:<slug>"),
 			kind: Type.Optional(Type.Enum(EDGE_KINDS, { description: `link: ${oneOf(EDGE_KINDS)}` })),
 			to: text("link: the end the edge goes to, such as item:<id>"),
+			repository: Type.Optional(
+				Type.String({ description: 'add, set: the name of the repository of the item; set: "" clears it' }),
+			),
 		}),
 		output: Type.Union([
 			Type.Object({
@@ -286,7 +298,19 @@ export function projectToolSchemas(typebox: Pick<typeof TypeBox, "Type">) {
 		]),
 	};
 
-	return { thread, rule, parley, item };
+	const repository = {
+		parameters: Type.Object({
+			action: Type.Union([Type.Literal("add"), Type.Literal("list")], { description: "What to do" }),
+			name: text("add: the name of the repository, lowercase words joined by hyphens"),
+			path: text("add: the top level of its Git checkout"),
+		}),
+		output: Type.Union([
+			Type.Object({ action: Type.Literal("add"), value: Repository }),
+			Type.Object({ action: Type.Literal("list"), value: RepositoryList }),
+		]),
+	};
+
+	return { thread, rule, parley, item, repository };
 }
 
 type ProjectSchemas = ReturnType<typeof projectToolSchemas>;
@@ -310,15 +334,24 @@ export type ProjectTool<P extends TSchema, O extends TSchema> = {
 /** Registers one tool of the store of the project, whatever its schemas, and gives what the adapter keeps of it. */
 export type ProjectToolAdapter<R> = <P extends TSchema, O extends TSchema>(tool: ProjectTool<P, O>) => R;
 
-/** The tools of the store of the project, `thread`, `rule`, `parley` and `item`, each given to `adapt`. */
+/**
+ * The tools of the store of the project, `thread`, `rule`, `parley`, `item` and `repository`, each given to `adapt`.
+ */
 export function projectTools<R>(typebox: Pick<typeof TypeBox, "Type">, adapt: ProjectToolAdapter<R>): R[] {
-	const { thread, rule, parley, item } = projectToolSchemas(typebox);
+	const { thread, rule, parley, item, repository } = projectToolSchemas(typebox);
 
 	return [
 		adapt({ name: "thread", label: "Thread", description: THREAD_TOOL_DESCRIPTION, ...thread, run: runThreadTool }),
 		adapt({ name: "rule", label: "Rule", description: RULE_TOOL_DESCRIPTION, ...rule, run: runRuleTool }),
 		adapt({ name: "parley", label: "Parley", description: PARLEY_TOOL_DESCRIPTION, ...parley, run: runParleyTool }),
 		adapt({ name: "item", label: "Item", description: ITEM_TOOL_DESCRIPTION, ...item, run: runItemTool }),
+		adapt({
+			name: "repository",
+			label: "Repository",
+			description: REPOSITORY_TOOL_DESCRIPTION,
+			...repository,
+			run: runRepositoryTool,
+		}),
 	];
 }
 
@@ -643,8 +676,16 @@ export async function runItemTool(args: ItemArgs, scope: ProjectScope) {
 
 	switch (action) {
 		case "add": {
-			const add = { type: "item", action, caller, title: required(args.title, "title", action) } as const;
-			const request = args.text === undefined ? add : { ...add, text: args.text };
+			let request: Extract<ProjectRequest, { type: "item"; action: "add" }> = {
+				type: "item",
+				action,
+				caller,
+				title: required(args.title, "title", action),
+			};
+
+			if (args.text !== undefined) request = { ...request, text: args.text };
+
+			if (args.repository !== undefined) request = { ...request, repository: args.repository };
 			const item = replyOf(StagedItem, await scope.send(request, signal), "item");
 
 			return { text: `${itemLine(item)}\n`, data: { action, value: item } };
@@ -661,6 +702,8 @@ export async function runItemTool(args: ItemArgs, scope: ProjectScope) {
 			if (args.title !== undefined) request = { ...request, title: args.title };
 
 			if (args.text !== undefined) request = { ...request, text: args.text };
+
+			if (args.repository !== undefined) request = { ...request, repository: args.repository || null };
 
 			if (args.state !== undefined) request = { ...request, state: args.state };
 			const item = replyOf(StagedItem, await scope.send(request, signal), "item");
@@ -699,6 +742,38 @@ export async function runItemTool(args: ItemArgs, scope: ProjectScope) {
 			const edge = replyOf(Edge, await scope.send(request, signal), "edge");
 
 			return { text: `${edgeLine(edge)}\n`, data: { action, value: edge } };
+		}
+
+		default:
+			throw new Error(`Unknown action: ${String(action)}`);
+	}
+}
+
+export type RepositoryArgs = Static<ProjectSchemas["repository"]["parameters"]>;
+
+/** Runs one call of the `repository` tool, for the tool and `projects repo`. */
+export async function runRepositoryTool(args: RepositoryArgs, scope: ProjectScope) {
+	const { action } = args;
+	const signal = scope.signal ?? NO_ABORT;
+
+	switch (action) {
+		case "add": {
+			const name = required(args.name, "name", action);
+			const path = required(args.path, "path", action);
+			const request = { type: "repo", action, caller: scope.caller, name, path } as const;
+			const repository = replyOf(Repository, await scope.send(request, signal), "repository");
+
+			return { text: `${repositoryLine(repository)}\n`, data: { action, value: repository } };
+		}
+
+		case "list": {
+			const request = { type: "repo", action } as const;
+			const reply = replyOf(RepositoryList, await scope.send(request, signal), "list of repositories");
+
+			return {
+				text: listText(reply.repositories, repositoryLine, "No repositories"),
+				data: { action, value: reply },
+			};
 		}
 
 		default:

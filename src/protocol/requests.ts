@@ -3,7 +3,17 @@ import type { JsonValue } from "@earendil-works/chord/json";
 import { LocalId, ParleyEnd, Slug } from "@vzlentin/harness/protocol";
 import { type Static, type TSchema, Type } from "typebox";
 import { Value } from "typebox/value";
-import { type Edge, EdgeInput, ItemAdd, type ItemList, ItemSet, ItemState, type StagedItem } from "./item.ts";
+import {
+	type Edge,
+	EdgeInput,
+	ItemAdd,
+	type ItemList,
+	ItemSet,
+	ItemState,
+	Repository,
+	type RepositoryList,
+	type StagedItem,
+} from "./item.ts";
 import type { ProjectState } from "./project-watch.ts";
 import {
 	type DigestReply,
@@ -214,6 +224,18 @@ export const ProjectRequestLine = Type.Union([
 		...EdgeInput.properties,
 	}),
 	/**
+	 * Adds the repository `name` at `path`, a Git checkout top level, which resolves against the directory of the host,
+	 * and replies with the repository as the store keeps it, with the real path of the checkout.
+	 */
+	Type.Object({
+		type: Type.Literal("repo"),
+		action: Type.Literal("add"),
+		caller: Type.String(),
+		...Repository.properties,
+	}),
+	/** Replies with the repositories of the project, in name order. */
+	Type.Object({ type: Type.Literal("repo"), action: Type.Literal("list") }),
+	/**
 	 * Replies with the persons, rules, threads with their waits, parleys and asks of the project, then
 	 * sends one `{ event: ProjectEvent }` line after the commits that change them. It needs a connection.
 	 */
@@ -239,6 +261,8 @@ export type Replies = {
 	readonly parley: ParleyAsks | Parley | ParleyList;
 	/** The item of `add`, `set`, `read` and `unlink`, the items of `list`, each with its stage, or the edge of `link`. */
 	readonly item: StagedItem | ItemList | Edge;
+	/** The repository of `add`, or the repositories of `list`. */
+	readonly repo: Repository | RepositoryList;
 };
 
 /** `reply` as `schema`, the reply that a request expects. It throws when the host replied with another value. */

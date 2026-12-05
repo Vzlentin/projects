@@ -1,16 +1,16 @@
 /**
- * The store file, a JSON file of version 3: the lists of the store of a project, which `projects store load` writes into
+ * The store file, a JSON file of version 4: the lists of the store of a project, which `projects store load` writes into
  * the project store, the `project_` tables of `durable.sqlite`. `store load` refuses a file of another version.
  */
 import { readFileSync } from "node:fs";
 import { Todo, refParts, errorMessage, Ask } from "@vzlentin/harness/protocol";
 import { type Static, Type } from "typebox";
 import { Value } from "typebox/value";
-import { edgeItem, edgeLine, WorkItem } from "./item.ts";
+import { edgeItem, edgeLine, Repository, WorkItem } from "./item.ts";
 import { Message, Parley, Person, Rule, Thread } from "./project.ts";
 
 /** The version of the shape of a store file. */
-export const STORE_FILE_VERSION = 3;
+export const STORE_FILE_VERSION = 4;
 
 /** The last change of the state of a message out: its time, and the caller of the change. */
 export const StateChange = Type.Object({ at: Message.properties.at, by: Message.properties.by });
@@ -35,8 +35,9 @@ export type FileMessage = Static<typeof FileMessage>;
 /**
  * The lists of the store: the persons, the threads with their messages, oldest first, the rules and the highest ID that
  * a rule had, the parleys, the asks, the todos of the project agent, the todos of each caller that is not a
- * conversation of the host, in caller order, the items, each with its edges, and the highest ID that an item had. The
- * state of each message out is in its message. The load does not read the `last` of a thread.
+ * conversation of the host, in caller order, the repositories, in name order, the items, each with its edges, and the
+ * highest ID that an item had. The state of each message out is in its message. The load does not read the `last` of a
+ * thread.
  */
 export const StoreFile = Type.Object({
 	version: Type.Literal(STORE_FILE_VERSION),
@@ -48,6 +49,7 @@ export const StoreFile = Type.Object({
 	asks: Type.Array(Ask),
 	todos: Type.Array(Todo),
 	callerTodos: Type.Array(Type.Object({ caller: Type.String(), todos: Type.Array(Todo) })),
+	repositories: Type.Array(Repository),
 	items: Type.Array(WorkItem),
 	lastItem: Type.Integer({ minimum: 0 }),
 });
@@ -63,6 +65,7 @@ export type StoreCounts = {
 	parleys: number;
 	/** The messages out, each with its state in the outbox. */
 	outbox: number;
+	repositories: number;
 	items: number;
 };
 
@@ -71,8 +74,9 @@ const Versioned = Type.Object({ version: Type.Unknown() });
 /**
  * The store file at `path`. It fails with one line when the file is not JSON, has another version than
  * `STORE_FILE_VERSION`, does not match the schema, has an ID twice in one list (the messages of all threads are one
- * list), has a caller twice in `callerTodos`, or has a reference that does not resolve: a message that is not in the
- * thread that it names, a rule whose source is no message of the file, or an edge that is not an edge of its item.
+ * list), has a caller twice in `callerTodos`, has a repository name or path twice, or has a reference that does not
+ * resolve: a message that is not in the thread that it names, a rule whose source is no message of the file, an edge
+ * that is not an edge of its item, or an item repository that is not in the file.
  */
 export function parseStoreFile(path: string): StoreFile {
 	let value: unknown;
@@ -140,7 +144,13 @@ function duplicateId(file: StoreFile): string | undefined {
 
 	const caller = twice(file.callerTodos.map((list) => list.caller));
 
-	return caller === undefined ? undefined : `callerTodos has the caller ${caller} twice`;
+	if (caller !== undefined) return `callerTodos has the caller ${caller} twice`;
+	const name = twice(file.repositories.map((repository) => repository.name));
+
+	if (name !== undefined) return `the repositories have the name ${name} twice`;
+	const path = twice(file.repositories.map((repository) => repository.path));
+
+	return path === undefined ? undefined : `the repositories have the path ${path} twice`;
 }
 
 /** The first ID that is there twice or reference of `file` that does not resolve, or undefined when there is none. */
@@ -162,7 +172,17 @@ function brokenReference(file: StoreFile): string | undefined {
 
 	if (rule !== undefined) return `the source of the rule ${rule.id} is no message of the file`;
 
-	return unknownAsk(file) ?? foreignEdge(file) ?? brokenNeeds(file);
+	return unknownAsk(file) ?? foreignEdge(file) ?? brokenNeeds(file) ?? unknownRepository(file);
+}
+
+/** The first item of `file` whose repository is no repository of the file, as a reason, or undefined when there is none. */
+function unknownRepository(file: StoreFile): string | undefined {
+	const names = new Set(file.repositories.map((repository) => repository.name));
+	const item = file.items.find((found) => found.repository !== undefined && !names.has(found.repository));
+
+	return item === undefined
+		? undefined
+		: `the repository ${item.repository} of the item ${item.id} is no repository of the file`;
 }
 
 /**
@@ -261,6 +281,7 @@ export function storeCounts(file: StoreFile): StoreCounts {
 			(sum, thread) => sum + thread.messages.filter((message) => message.direction === "out").length,
 			0,
 		),
+		repositories: file.repositories.length,
 		items: file.items.length,
 	};
 }

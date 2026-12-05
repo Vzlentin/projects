@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+import { resolve } from "node:path";
 import { request, requestEntry } from "@vzlentin/harness/client";
 import { hostOf } from "@vzlentin/harness/hosts";
 import {
@@ -14,7 +15,14 @@ import {
 } from "@vzlentin/harness/protocol";
 import type { Send, SendEntry } from "@vzlentin/harness/tool";
 import { Value } from "typebox/value";
-import { type ItemArgs, runItemTool, sendAskNote, sendRuleChange, sendRuleList } from "./project-tool.ts";
+import {
+	type ItemArgs,
+	runItemTool,
+	runRepositoryTool,
+	sendAskNote,
+	sendRuleChange,
+	sendRuleList,
+} from "./project-tool.ts";
 import { EdgeKind, ItemState } from "./protocol/item.ts";
 import {
 	parleyShowText,
@@ -115,8 +123,16 @@ async function noteCommand(args: string[], host: string | undefined): Promise<vo
 /** The options of a command after its action, by name, and the words that are not options. */
 type CommandOptions = { readonly words: readonly string[]; readonly options: ReadonlyMap<string, string> };
 
-/** The options of `command` in `args`, each one of `known` at most once, and the words that are not options. */
-function commandOptions(command: string, known: readonly string[], args: string[]): CommandOptions {
+/**
+ * The options of `command` in `args`, each one of `known` or `flags` at most once, and the words that are not options.
+ * A flag takes no value, and its value in the map is empty.
+ */
+function commandOptions(
+	command: string,
+	known: readonly string[],
+	args: string[],
+	flags: readonly string[] = [],
+): CommandOptions {
 	const words: string[] = [];
 	const options = new Map<string, string>();
 
@@ -128,7 +144,13 @@ function commandOptions(command: string, known: readonly string[], args: string[
 			continue;
 		}
 
-		if (!known.includes(arg) || options.has(arg)) fail(`Unknown ${command} argument: ${arg}`);
+		if ((!known.includes(arg) && !flags.includes(arg)) || options.has(arg)) fail(`Unknown ${command} argument: ${arg}`);
+
+		if (flags.includes(arg)) {
+			options.set(arg, "");
+			continue;
+		}
+
 		options.set(arg, valueAfter(args, i, arg));
 		i++;
 	}
@@ -243,7 +265,11 @@ function edgeKind(value: string): EdgeKind {
  */
 function itemArgs(args: string[]): ItemArgs {
 	const [action = "list", ...after] = args;
-	const { words: rest, options } = commandOptions("item", ["--state", "--title", "--text"], after);
+
+	const { words: rest, options } = commandOptions("item", ["--state", "--title", "--text", "--repository"], after, [
+		"--no-repository",
+	]);
+
 	const text = options.get("--text");
 
 	switch (action) {
@@ -257,25 +283,33 @@ function itemArgs(args: string[]): ItemArgs {
 		}
 
 		case "add": {
-			onlyOptions(options, ["--text"]);
+			onlyOptions(options, ["--text", "--repository"]);
 
 			if (rest.length === 0) usage();
-			const add = { action, title: rest.join(" ") } as const;
+			const repository = options.get("--repository");
+			let call: ItemArgs = { action, title: rest.join(" ") };
 
-			return text === undefined ? add : { ...add, text };
+			if (text !== undefined) call = { ...call, text };
+
+			return repository === undefined ? call : { ...call, repository };
 		}
 
 		case "set": {
-			onlyOptions(options, ["--title", "--text"]);
+			onlyOptions(options, ["--title", "--text", "--repository", "--no-repository"]);
 			const [id, state, ...extra] = rest;
 
 			if (id === undefined || extra.length !== 0 || (state === undefined && options.size === 0)) usage();
+
+			if (options.has("--repository") && options.has("--no-repository")) usage();
+			const repository = options.has("--no-repository") ? "" : options.get("--repository");
 			let call: ItemArgs = { action, id: itemId(id) };
 			const title = options.get("--title");
 
 			if (state !== undefined) call = { ...call, state: itemState(state) };
 
 			if (title !== undefined) call = { ...call, title };
+
+			if (repository !== undefined) call = { ...call, repository };
 
 			return text === undefined ? call : { ...call, text };
 		}
@@ -308,6 +342,25 @@ async function itemCommand(args: string[], host: string | undefined): Promise<vo
 	const { text } = await runItemTool(itemArgs(args), cliScope(host));
 
 	process.stdout.write(text);
+}
+
+/**
+ * Runs `repo add <name> <path>` or `repo list` as a call of the `repository` tool, and prints its output. A relative
+ * path resolves against the cwd of the command.
+ */
+async function repoCommand(args: string[], host: string | undefined): Promise<void> {
+	const [action, name, path, ...extra] = args;
+	const scope = cliScope(host);
+
+	if (action === "list" && args.length === 1) {
+		process.stdout.write((await runRepositoryTool({ action }, scope)).text);
+
+		return;
+	}
+
+	if (action !== "add" || name === undefined || path === undefined || extra.length !== 0) usage();
+
+	process.stdout.write((await runRepositoryTool({ action, name, path: resolve(path) }, scope)).text);
 }
 
 /**
@@ -345,12 +398,16 @@ const COMMANDS: ReadonlyMap<string, Command> = new Map(
 		item: {
 			usage: [
 				"  projects item [list [--state <state>]]",
-				"  projects item add <title> [--text <text>]",
-				"  projects item set <id> [<state>] [--title <title>] [--text <text>]",
+				"  projects item add <title> [--text <text>] [--repository <name>]",
+				"  projects item set <id> [<state>] [--title <title>] [--text <text>] [--repository <name> | --no-repository]",
 				"  projects item show <id>",
 				"  projects item link <from> <kind> <to>",
 			],
 			run: itemCommand,
+		},
+		repo: {
+			usage: ["  projects repo add <name> <path>", "  projects repo list"],
+			run: repoCommand,
 		},
 		store: {
 			usage: ["  projects store load <file>   loads the project lists; refuses a file with asks or todos"],

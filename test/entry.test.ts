@@ -86,6 +86,7 @@ describe("the projects entry", () => {
 					"project_message",
 					"project_parley",
 					"project_person",
+					"project_repository",
 					"project_rule",
 					"project_thread",
 					"project_thread_person",

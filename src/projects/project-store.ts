@@ -1,6 +1,6 @@
 /**
- * The project store: the persons, the threads with their persons, the messages, the rules, the parleys, and the work
- * items with their edges of the project, as plain tables in `durable.sqlite`. Each table and each index has a name that
+ * The project store: the persons, the threads with their persons, the messages, the rules, the parleys, the work
+ * items with their edges, and the repositories of the project, as plain tables in `durable.sqlite`. Each table and each index has a name that
  * starts with `project_`. The store runs on the handle of `durable.sqlite` that the host opens, and never closes it.
  * The host is the only writer: a write is one transaction, and the store tells its listeners the table and the ID of
  * each object that it changed, after the commit, or after the `harness.commit` that the write is part of. A plain
@@ -16,7 +16,15 @@ import type { SqliteDatabase, SqliteExecutor, SqliteValue } from "@earendil-work
 import { ParleyFields } from "@vzlentin/harness/protocol";
 import { type TSchema, Type } from "typebox";
 import { Value } from "typebox/value";
-import { Edge, type EdgeInput, type EdgeItem, edgeItem, type ItemState, WorkItem } from "../protocol/item.ts";
+import {
+	Edge,
+	type EdgeInput,
+	type EdgeItem,
+	edgeItem,
+	type ItemState,
+	Repository,
+	WorkItem,
+} from "../protocol/item.ts";
 import { type Author, Message, Parley, Person, Rule, type RuleFilter, Thread } from "../protocol/project.ts";
 import { FileMessage, OutFileMessage } from "../protocol/store-file.ts";
 
@@ -25,7 +33,7 @@ type SequenceTable = "project_rule" | "project_parley" | "project_item";
 
 /**
  * The tables. An author that is `user` is NULL in its person column. The evidence of a parley is a JSON array of texts.
- * An edge keeps the order of its writes by its row ID.
+ * An edge keeps the order of its writes by its row ID. The repository of an item is the name of a repository.
  */
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS project_person (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL);
@@ -80,8 +88,10 @@ CREATE TABLE IF NOT EXISTS project_item (
 	text TEXT,
 	state TEXT NOT NULL,
 	at INTEGER NOT NULL,
-	"by" TEXT NOT NULL
+	"by" TEXT NOT NULL,
+	repository TEXT
 );
+CREATE TABLE IF NOT EXISTS project_repository (name TEXT PRIMARY KEY, path TEXT NOT NULL UNIQUE);
 CREATE TABLE IF NOT EXISTS project_edge (
 	id INTEGER PRIMARY KEY AUTOINCREMENT,
 	"from" TEXT NOT NULL,
@@ -100,7 +110,7 @@ const RULE_COLUMNS = `id, name, kind, value, status, COALESCE(said_by, 'user') A
 
 const PARLEY_COLUMNS = `id, slug, title, goal, evidence, design_sense, status, at, "by", context`;
 
-const ITEM_COLUMNS = `id, title, text, state, at, "by"`;
+const ITEM_COLUMNS = `id, title, text, repository, state, at, "by"`;
 
 const EDGE_COLUMNS = `"from", kind, "to", at, "by"`;
 
@@ -327,6 +337,11 @@ export class StoreReader {
 		return rows.map((row) => row.id);
 	}
 
+	/** The repositories, in name order. */
+	async repositories(): Promise<Repository[]> {
+		return this.#rows(Repository, "SELECT name, path FROM project_repository ORDER BY name");
+	}
+
 	/** The highest ID that an item had, or `undefined` when the store has no counter of the IDs of items. */
 	async lastItem(): Promise<number | undefined> {
 		return this.#sequence("project_item");
@@ -526,7 +541,7 @@ export class StoreTx extends StoreReader {
 	/** Adds the item `item` with no edge, with the next ID when it has none, and gives it. */
 	async addItem(item: NewItem): Promise<WorkItem> {
 		const id = await this.#insert(
-			`INSERT INTO project_item (id, title, text, state, at, "by") VALUES (?, ?, ?, ?, ?, ?)`,
+			`INSERT INTO project_item (id, title, text, repository, state, at, "by") VALUES (?, ?, ?, ?, ?, ?, ?)`,
 			item.id ?? null,
 			...itemValues(item),
 		);
@@ -539,7 +554,7 @@ export class StoreTx extends StoreReader {
 	/** Writes the fields of `item` over the item of its ID. Its edges do not change. */
 	async putItem(item: Omit<WorkItem, "edges">): Promise<void> {
 		await this.executor.run(
-			`UPDATE project_item SET title = ?, text = ?, state = ?, at = ?, "by" = ? WHERE id = ?`,
+			`UPDATE project_item SET title = ?, text = ?, repository = ?, state = ?, at = ?, "by" = ? WHERE id = ?`,
 			...itemValues(item),
 			item.id,
 		);
@@ -569,6 +584,15 @@ export class StoreTx extends StoreReader {
 			edge.to,
 		);
 		this.#record("item", edgeEnds(edge).id);
+	}
+
+	/** Adds the repository `repository`. A write tells no listener of it. */
+	async addRepository(repository: Repository): Promise<void> {
+		await this.executor.run(
+			"INSERT INTO project_repository (name, path) VALUES (?, ?)",
+			repository.name,
+			repository.path,
+		);
 	}
 
 	/**
@@ -636,6 +660,7 @@ export class ProjectStore extends StoreReader {
 	/** Gives the store on the handle `db`, and creates its tables when they are not there. */
 	static async open(db: SqliteDatabase): Promise<ProjectStore> {
 		await db.exec(SCHEMA);
+		await addItemRepository(db);
 
 		return new ProjectStore(db);
 	}
@@ -776,7 +801,15 @@ function parleyValues(parley: NewParley): SqliteValue[] {
 }
 
 function itemValues(item: NewItem): SqliteValue[] {
-	return [item.title, item.text ?? null, item.state, item.at, item.by];
+	return [item.title, item.text ?? null, item.repository ?? null, item.state, item.at, item.by];
+}
+
+/** Adds the column `repository` to the table `project_item` of a store that an older version made. */
+async function addItemRepository(db: SqliteExecutor): Promise<void> {
+	const columns = await db.all<{ name: SqliteValue }>("SELECT name FROM pragma_table_info('project_item')");
+
+	if (!columns.some((column) => column.name === "repository"))
+		await db.exec("ALTER TABLE project_item ADD COLUMN repository TEXT");
 }
 
 /** The ID of the item that stores `edge`, and the reference at its other end. Ends that its kind does not take fail. */

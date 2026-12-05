@@ -41,15 +41,31 @@ export const ItemState = Type.Enum(ITEM_STATES);
 
 export type ItemState = Static<typeof ItemState>;
 
+/** The name of a repository of the project: lowercase words of letters and digits joined by hyphens. */
+export const RepositoryName = Type.String({ pattern: SLUG.source });
+
+export type RepositoryName = Static<typeof RepositoryName>;
+
+/** A repository of the project: its name, and `path`, the real path of the top level of its Git checkout. */
+export const Repository = Type.Object({ name: RepositoryName, path: Type.String({ minLength: 1 }) });
+
+export type Repository = Static<typeof Repository>;
+
+/** The repositories of the project, in name order. */
+export const RepositoryList = Type.Object({ repositories: Type.Array(Repository) });
+
+export type RepositoryList = Static<typeof RepositoryList>;
+
 /**
  * A piece of work of the project. `title` is one line, `text` says in Markdown what to build when no contract says it,
- * and `edges` are in the order of their writes. `at` is the time of the last change, and `by` the caller of that
- * change.
+ * `repository` names the repository of the project that the work lands in, and `edges` are in the order of their
+ * writes. `at` is the time of the last change, and `by` the caller of that change.
  */
 export const WorkItem = Type.Object({
 	id: LocalId,
 	title: Text,
 	text: Type.Optional(Type.String()),
+	repository: Type.Optional(RepositoryName),
 	state: ItemState,
 	edges: Type.Array(Edge),
 	at: Time,
@@ -82,16 +98,24 @@ export const ItemCounter = Type.Object({ last: Type.Integer({ minimum: 0 }) });
 
 export type ItemCounter = Static<typeof ItemCounter>;
 
-/** The input of a new item. */
-export const ItemAdd = Type.Object({ title: Text, text: Type.Optional(Type.String()) });
+/**
+ * The input of a new item. Without `repository`, the item takes the only repository of the project when it has exactly
+ * one.
+ */
+export const ItemAdd = Type.Object({
+	title: Text,
+	text: Type.Optional(Type.String()),
+	repository: Type.Optional(RepositoryName),
+});
 
 export type ItemAdd = Static<typeof ItemAdd>;
 
-/** The input of a change of the item `id`: the fields that change. */
+/** The input of a change of the item `id`: the fields that change. A `repository` of `null` clears the field. */
 export const ItemSet = Type.Object({
 	id: LocalId,
 	title: Type.Optional(Text),
 	text: Type.Optional(Type.String()),
+	repository: Type.Optional(Type.Union([RepositoryName, Type.Null()])),
 	state: Type.Optional(ItemState),
 });
 
@@ -113,11 +137,20 @@ export const NEEDS_YOU_MARK = "?";
 /** The mark of each state of an item, when the item does not need the user. */
 export const ITEM_MARKS = { open: "○", done: "✓", dropped: "✗" } as const satisfies Record<ItemState, string>;
 
-/** The line of `item`: `<mark> <id> <stage> <title>`, where the mark is `NEEDS_YOU_MARK` when the item needs you. */
+/**
+ * The line of `item`: `<mark> <id> <stage> [<repository>] <title>`, where the mark is `NEEDS_YOU_MARK` when the item
+ * needs you, and `[<repository>]` is there only when the item has a repository.
+ */
 export function itemLine(item: StagedItem): string {
 	const mark = item.needsYou ? NEEDS_YOU_MARK : ITEM_MARKS[item.state];
+	const repository = item.repository === undefined ? "" : `[${item.repository}] `;
 
-	return `${mark} ${item.id} ${item.stage} ${item.title}`;
+	return `${mark} ${item.id} ${item.stage} ${repository}${item.title}`;
+}
+
+/** The line of `repository`: `<name> <path>`. */
+export function repositoryLine(repository: Repository): string {
+	return `${repository.name} ${repository.path}`;
 }
 
 /** The line of `edge`: `<from> <kind> <to>`. */

@@ -185,7 +185,7 @@ describe("projects store load", { timeout: 60_000 }, () => {
 		// Into a store that never had a host.
 		expect(await load("load-new", path)).toEqual({
 			code: 0,
-			stdout: "persons: 2\nthreads: 2\nmessages: 5\nrules: 1\nparleys: 1\noutbox: 4\nitems: 0\n",
+			stdout: "persons: 2\nthreads: 2\nmessages: 5\nrules: 1\nparleys: 1\noutbox: 4\nrepositories: 0\nitems: 0\n",
 			stderr: "",
 		});
 
@@ -384,28 +384,34 @@ describe("projects store load", { timeout: 60_000 }, () => {
 		expect(readdirSync(dir).filter((name) => name.startsWith("durable"))).toEqual([]);
 	});
 
-	it("loads a file with its items, and the counter takes the highest ID of the items", async () => {
+	it("loads a file with its repositories and its items, and the counter takes the highest ID of the items", async () => {
 		await createHost("load-items");
 		const lists = Value.Create(StoreFile);
+		const repositories = [{ name: "harness", path: "/src/harness" }];
 
 		const edge = { from: "agent:7", kind: "serves", to: "item:2", at: 5, by: "cli" } as const;
 		const needs = { from: "item:3", kind: "needs", to: "item:2", at: 6, by: "cli" } as const;
 
 		const items = [
-			{ id: 2, title: "Two", state: "open", edges: [edge], at: 5, by: "cli" },
+			{ id: 2, title: "Two", repository: "harness", state: "open", edges: [edge], at: 5, by: "cli" },
 			{ id: 3, title: "Three", state: "open", edges: [needs], at: 6, by: "cli" },
 		] as const;
 
 		const path = join(root, "load-items.json");
-		await writeFile(path, JSON.stringify({ ...lists, items, lastItem: 1 }));
-		expect(await load("load-items", path)).toMatchObject({ code: 0, stderr: "" });
-		expect(await hostedFile("load-items")).toMatchObject({ items, lastItem: 3 });
+		await writeFile(path, JSON.stringify({ ...lists, repositories, items, lastItem: 1 }));
+		expect(await load("load-items", path)).toMatchObject({
+			code: 0,
+			stdout: expect.stringContaining("repositories: 1\n"),
+		});
+		expect(await hostedFile("load-items")).toMatchObject({ repositories, items, lastItem: 3 });
 
 		const host = await startHost("load-items");
 
 		try {
+			// The only repository of the store goes to a new item.
 			expect(await send({ type: "item", action: "add", caller: "cli", title: "Next" }, "load-items")).toMatchObject({
 				id: 4,
+				repository: "harness",
 			});
 			expect(await send({ type: "item", action: "read", id: 2 }, "load-items")).toMatchObject({
 				edges: [edge, needs],
@@ -522,12 +528,12 @@ describe("projects store load", { timeout: 60_000 }, () => {
 			[
 				"version-1.json",
 				JSON.stringify({ ...base, version: 1 }),
-				"has the version 1: projects store load reads only the version 3",
+				"has the version 1: projects store load reads only the version 4",
 			],
 			[
-				"version-2.json",
-				JSON.stringify({ ...base, version: 2 }),
-				"has the version 2: projects store load reads only the version 3",
+				"version-3.json",
+				JSON.stringify({ ...base, version: 3 }),
+				"has the version 3: projects store load reads only the version 4",
 			],
 			["schema.json", JSON.stringify({ ...base, persons: [{ id: 1 }] }), "is not a store file: /persons/0"],
 			[
@@ -682,6 +688,33 @@ describe("projects store load", { timeout: 60_000 }, () => {
 					lastItem: 3,
 				},
 				"the needs edges make a cycle through the item 1",
+			],
+			[
+				"unknown-repository.json",
+				{ ...twice, items: [{ ...item(2, []), repository: "orda" }], lastItem: 2 },
+				"the repository orda of the item 2 is no repository of the file",
+			],
+			[
+				"same-repository-name.json",
+				{
+					...twice,
+					repositories: [
+						{ name: "orda", path: "/a" },
+						{ name: "orda", path: "/b" },
+					],
+				},
+				"the repositories have the name orda twice",
+			],
+			[
+				"same-repository-path.json",
+				{
+					...twice,
+					repositories: [
+						{ name: "orda", path: "/a" },
+						{ name: "harness", path: "/a" },
+					],
+				},
+				"the repositories have the path /a twice",
 			],
 			[
 				"needs-self.json",

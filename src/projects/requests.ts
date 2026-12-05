@@ -32,6 +32,7 @@ import {
 	markMessage,
 	readThread,
 } from "./project.ts";
+import { addRepository, checkoutPath } from "./repositories.ts";
 import { afterTurn, stopWork } from "./work-workers.ts";
 
 const context = BACKGROUND_CONTEXT;
@@ -40,6 +41,7 @@ const context = BACKGROUND_CONTEXT;
 export type ProjectsHost = Pick<
 	EntryHandles,
 	| "host"
+	| "cwd"
 	| "degraded"
 	| "warn"
 	| "asks"
@@ -54,7 +56,7 @@ export type ProjectsHost = Pick<
 	Omit<EntryOpen, "db"> & {
 		/** The memory of the host agent, for the `memory` requests. */
 		readonly memory: HostMemory;
-		/** The persons, the threads, the messages, the rules, the parleys and the items with their edges. */
+		/** The persons, the threads, the messages, the rules, the parleys, the items with their edges and the repositories. */
 		readonly store: ProjectStore;
 	};
 
@@ -89,6 +91,8 @@ export async function handleProject(
 			return parley(request, host);
 		case "item":
 			return item(request, host);
+		case "repo":
+			return repo(request, host);
 	}
 }
 
@@ -222,6 +226,20 @@ async function parley(
 			return readParley(host.harness, host.store, host.asks, request.slug, context);
 		case "list":
 			return { parleys: await host.store.parleys() };
+	}
+}
+
+/** A relative `path` of `repo add` resolves against the directory of the host. */
+async function repo(request: Extract<ProjectRequest, { type: "repo" }>, host: ProjectsHost): Promise<Replies["repo"]> {
+	switch (request.action) {
+		case "add": {
+			const path = await checkoutPath(request.path, host.cwd);
+
+			return await host.store.write((tx) => addRepository(tx, { name: request.name, path }));
+		}
+
+		case "list":
+			return { repositories: await host.store.repositories() };
 	}
 }
 

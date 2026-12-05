@@ -21,6 +21,7 @@ import {
 	type ItemAdd,
 	type ItemSet,
 	type ItemState,
+	type Repository,
 	type WorkItem,
 } from "../protocol/item.ts";
 import type { Parley } from "../protocol/project.ts";
@@ -95,11 +96,22 @@ export function itemEnds(item: Readonly<WorkItem>): ItemEnds {
 	return { runs, parleys };
 }
 
-/** Adds an open item with no edge for the caller `by`, with the next ID, and gives it. */
+/**
+ * Adds an open item with no edge for the caller `by`, with the next ID, and gives it. Without `input.repository`, the
+ * item takes the only repository of the store when the store has exactly one. A repository that the store does not
+ * list fails.
+ */
 export async function addItem(tx: StoreTx, input: ItemAdd, by: string): Promise<WorkItem> {
+	const repositories = await tx.repositories();
+	const [only] = repositories.length === 1 ? repositories : [];
+	const repository = input.repository ?? only?.name;
 	const item = { title: input.title, state: "open", at: Date.now(), by } as const;
+	const withText = input.text === undefined ? item : { ...item, text: input.text };
 
-	return await tx.addItem(input.text === undefined ? item : { ...item, text: input.text });
+	if (repository === undefined) return await tx.addItem(withText);
+	knownRepository(repositories, repository);
+
+	return await tx.addItem({ ...withText, repository });
 }
 
 /** The item that a change wrote, and the slugs of the contracts that the change ended. */
@@ -110,7 +122,8 @@ export type LandedCommits = { readonly done: readonly number[]; readonly ended: 
 
 /**
  * Changes the fields that `change` gives of the item `change.id` for the caller `by`, and gives the item and the slugs of
- * the contracts that the change ended. A change to `done` fails while a run or a task of `workers`, the workers of the
+ * the contracts that the change ended. A `repository` of `null` clears the field, and a repository that the store does
+ * not list fails. A change to `done` fails while a run or a task of `workers`, the workers of the
  * item, is live. A change to `done` or `dropped` ends each contract that shapes the item and no open item: `done` when
  * one item that it shapes is done, else `dropped`.
  */
@@ -122,6 +135,13 @@ export async function setItem(tx: StoreTx, change: ItemSet, by: string, workers:
 	if (change.title !== undefined) item.title = change.title;
 
 	if (change.text !== undefined) item.text = change.text;
+
+	if (change.repository === null) delete item.repository;
+	else if (change.repository !== undefined) {
+		knownRepository(await tx.repositories(), change.repository);
+		item.repository = change.repository;
+	}
+
 	const ended = await changeItem(tx, item, change.state, by);
 
 	return { item: await tx.item(item.id), ended };
@@ -384,6 +404,11 @@ async function refuseServe(tx: StoreReader, from: string): Promise<void> {
 	const [served] = await tx.itemsFrom(from);
 
 	if (served !== undefined) throw new Error(`Run ${value} already serves item ${served}`);
+}
+
+/** Fails with `Unknown repository: <name>` when `repositories` has no repository `name`. */
+function knownRepository(repositories: readonly Repository[], name: string): void {
+	if (!repositories.some((repository) => repository.name === name)) throw new Error(`Unknown repository: ${name}`);
 }
 
 /** Whether `edge` has the ends and the kind of `input`. */

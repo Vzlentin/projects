@@ -325,6 +325,7 @@ export async function readStores(host: string): Promise<StoreFile> {
 			asks: (await asks.read(harness, BACKGROUND_CONTEXT)).asks,
 			todos: (await todos.read(harness, ROOT_CONVERSATION_ID, BACKGROUND_CONTEXT)).todos,
 			callerTodos: await todos.callers(harness, storage, BACKGROUND_CONTEXT),
+			repositories: await store.repositories(),
 			items: await store.items(),
 			lastItem: (await store.lastItem()) ?? 0,
 		};

@@ -21,7 +21,7 @@ const SIDE_FILES = ["", "-wal", "-shm", "-journal"];
 /**
  * Writes the lists of the store file at `path` into the project store of the host `host`, under the lock of the host,
  * and gives the count of each list. The persons, the threads, the messages, the rules, the parleys and the items keep
- * the IDs of the file. A failure leaves no `durable.sqlite` when there was none. It fails before it writes when the
+ * the IDs of the file, and the repositories their names. A failure leaves no `durable.sqlite` when there was none. It fails before it writes when the
  * file is not a store file, when the file has asks or todos, when a host runs for `host`, or when a list of the store
  * is not empty. An empty store keeps its ID counters.
  */
@@ -70,8 +70,8 @@ export async function loadStore(host: string, path: string): Promise<StoreCounts
 }
 
 /**
- * Writes the persons, the threads with their messages, the rules, the parleys and the items with their edges of
- * `file` into `store` in one transaction, with the IDs of the file. A failure rolls `store` back. The write tells no
+ * Writes the persons, the threads with their messages, the rules, the parleys, the repositories and the items with
+ * their edges of `file` into `store` in one transaction, with the IDs of the file. A failure rolls `store` back. The write tells no
  * listener. A rule with a source gets the thread of its source message. The highest ID that a rule had becomes
  * `lastRule`, and the highest ID that an item had `lastItem`, when it is higher. It always writes the counter of the
  * IDs of items.
@@ -99,6 +99,8 @@ async function writeStoreFile(store: ProjectStore, file: StoreFile): Promise<voi
 		await tx.raiseLastRule(file.lastRule);
 
 		for (const parley of file.parleys) await tx.addParley(parley);
+
+		for (const repository of file.repositories) await tx.addRepository(repository);
 		await tx.loadItems(file.items, file.lastItem);
 	});
 }
@@ -122,6 +124,7 @@ async function isEmpty(store: StoreReader): Promise<boolean> {
 		await store.threads(),
 		await store.rules({}),
 		await store.parleys(),
+		await store.repositories(),
 		await store.items(),
 	];
 
