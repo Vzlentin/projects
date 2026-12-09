@@ -484,7 +484,7 @@ function askNumber(ask: Ask): number {
  * that shows the parley.
  */
 function parleyAnswerLine(parley: Parley, asks: readonly Ask[]): string {
-	if (parley.status !== "open") return `harness parley show ${parley.slug}`;
+	if (parley.status !== "open") return `projects parley show ${parley.slug}`;
 	const open = asks.filter((ask) => ask.state === "open");
 	const calls = open.filter((ask) => ask.kind === "your call" && ask.plan !== undefined);
 	const parts = calls.map((ask) => `${askNumber(ask)}${ask.plan}`);
@@ -561,7 +561,7 @@ export function parleyText(reply: ParleyAsks): string {
 	].join("\n\n")}\n`;
 }
 
-/** The state line of `ask` in the text of `harness parley show`: its answer, its plan when it is open, or `Dropped`. */
+/** The state line of `ask` in the text of `projects parley show`: its answer, its plan when it is open, or `Dropped`. */
 function askStateText(ask: Ask): string {
 	switch (ask.state) {
 		case "open": {
@@ -579,7 +579,7 @@ function askStateText(ask: Ask): string {
 }
 
 /**
- * The text of `harness parley show`, in Markdown: the title of the parley, with its status when it is done or dropped,
+ * The text of `projects parley show`, in Markdown: the title of the parley, with its status when it is done or dropped,
  * its goal and its context, then each ask with options with its state, then the design sense and the evidence when they
  * are set. It leaves out the read-backs, which are the asks with no options. For an open parley, each answered ask also
  * gives the words of the user. For a contract, a done or a dropped parley, the asks give no words, and `## Terms` gives

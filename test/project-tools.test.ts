@@ -10,7 +10,7 @@ import type { Send, SendEntry } from "@vzlentin/harness/tool";
 import { Type } from "typebox";
 import { Value } from "typebox/value";
 import { afterAll, beforeAll, describe, expect, it, onTestFinished } from "vite-plus/test";
-import { projectToolsExtension } from "../src/project-tool.ts";
+import { PARLEY_TOOL_DESCRIPTION, projectToolsExtension } from "../src/project-tool.ts";
 import { Message, Person, RuleList, Thread } from "../src/protocol/project.ts";
 import {
 	agentTurn,
@@ -278,6 +278,32 @@ describe("the tools of the store of the project", { timeout: 30_000 }, () => {
 		});
 		// A round entry with ask replaces the question of that open ask, which keeps its number.
 		expect(results[12]).toBe("# Fix\n\n1. New?\n\n[fix] ok\n");
+	});
+
+	it("ends the text of a parley that is not open with the projects command that shows it", async () => {
+		await send({
+			type: "ask",
+			action: "round",
+			caller: "pi-1",
+			parley: { slug: "shown", title: "Shown", goal: "Show it.", design_sense: "One line." },
+			asks: [{ title: "These are the terms" }],
+		});
+		await send({ type: "ask", action: "answer", caller: "user", answers: [{ slug: "shown", n: 1, answer: "ok" }] });
+		await untilContract("shown");
+		const prompt = "Task:\nRead the contract";
+		scripts.set(prompt, [{ name: "parley", arguments: { action: "read", slug: "shown" } }]);
+
+		const handle = handleOf(await cli(["spawn", "--prompt", "Read the contract"]));
+		await cli(["wait", handle]);
+		const [text] = cellResults.get(prompt) ?? [];
+
+		expect(text?.trimEnd().split("\n").at(-1)).toBe("projects parley show shown");
+	});
+
+	it("names the projects commands of a parley in the description of the parley tool", () => {
+		expect(PARLEY_TOOL_DESCRIPTION).toContain("`projects parley note`");
+		expect(PARLEY_TOOL_DESCRIPTION).toContain("`projects parley show <slug>`");
+		expect(PARLEY_TOOL_DESCRIPTION).not.toContain("harness parley");
 	});
 
 	it("runs the flow of the parley skill from its first round to the contract", async () => {
