@@ -1064,9 +1064,10 @@ describe("the store of the project", { timeout: 30_000 }, () => {
 				notify: false,
 			} as const;
 
+			const two = "[from Pi session (session:digest-test)]\nDigest two";
 			await send({ ...line, requestId: "two", message: "Digest two" }, project);
 			await answerOf(child.handle, project);
-			expect(contexts.get("Digest two")).toEqual(["Digest one", "Digest two"]);
+			expect(contexts.get(two)).toEqual(["Digest one", two]);
 
 			await agentTurn("Digest agent", project);
 			const agent = contexts.get("Digest agent") ?? [];
@@ -1101,23 +1102,24 @@ describe("the store of the project", { timeout: 30_000 }, () => {
 				notify: false,
 			} as const;
 
+			const sender = "[from Pi session (session:rules-test)]\n";
 			const set = { type: "rule", action: "set", caller: "cli", saidBy: sam.id, source: said.id } as const;
 			await send({ ...set, name: "tabs", kind: "domain", value: "The code uses tabs." }, project);
 			await send({ ...line, requestId: "two", message: "Rules two" }, project);
 			await answerOf(child.handle, project);
-			expect(requests.get("Rules two")?.sections).not.toHaveProperty("project_rules");
+			expect(requests.get(`${sender}Rules two`)?.sections).not.toHaveProperty("project_rules");
 
 			await send({ type: "rule", action: "decide", caller: "cli", id: 1 }, project);
 			await send({ ...line, requestId: "three", message: "Rules three" }, project);
 			await answerOf(child.handle, project);
-			expect(requests.get("Rules three")?.sections.project_rules).toBe(
+			expect(requests.get(`${sender}Rules three`)?.sections.project_rules).toBe(
 				`<project_rules>\n${RULES_HEAD}\n1 tabs (domain): The code uses tabs.\n</project_rules>`,
 			);
 
 			await send({ type: "rule", action: "retire", caller: "cli", id: 1 }, project);
 			await send({ ...line, requestId: "four", message: "Rules four" }, project);
 			await answerOf(child.handle, project);
-			expect(requests.get("Rules four")?.sections).not.toHaveProperty("project_rules");
+			expect(requests.get(`${sender}Rules four`)?.sections).not.toHaveProperty("project_rules");
 		} finally {
 			await rules.close();
 		}

@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
@@ -69,8 +69,24 @@ function userMessage(text: string) {
 	return { role: "user" as const, content: text, timestamp: Date.now() };
 }
 
-/** The names of the files of the state directory and of the schema of the store, read with a read-only connection. */
-function storeNames() {
+/** The size and the modification time of the file `name` of the state directory, or undefined when it does not exist. */
+function fileStat(dir: string, name: string) {
+	const path = join(dir, name);
+
+	if (!existsSync(path)) {
+		return undefined;
+	}
+
+	const { size, mtimeMs } = statSync(path);
+
+	return { size, mtimeMs };
+}
+
+/**
+ * The files of the state directory, the size and modification time of the store files, and the schema version,
+ * schema and `entries` rows of the store, read with a read-only connection.
+ */
+function storeSnapshot() {
 	const { dir } = statePaths(MAIN_HOST);
 	const db = new DatabaseSync(join(dir, "durable.sqlite"), { readOnly: true });
 
@@ -80,14 +96,28 @@ function storeNames() {
 			.all()
 			.map((row) => ({ ...row }));
 
-		return { files: readdirSync(dir).sort(), schema };
+		const version = db.prepare("SELECT version FROM durable_schema").get()?.version;
+		const entries = { ...db.prepare("SELECT count(*) AS count, max(id) AS max FROM entries").get() };
+
+		return {
+			files: readdirSync(dir).sort(),
+			schema,
+			version,
+			entries,
+			db: fileStat(dir, "durable.sqlite"),
+			wal: fileStat(dir, "durable.sqlite-wal"),
+		};
 	} finally {
 		db.close();
 	}
 }
 
 describe("log of the host", { timeout: 30_000 }, () => {
-	it("finds an entry by a word, and sql reads its record", async () => {
+	it("finds an entry of a store of durable schema 3 by a word, sql reads its record, and the store stays as it was", async () => {
+		await logText("search", WORD);
+		const before = storeSnapshot();
+		expect(before.version).toBe(3);
+
 		const text = await logText("search", WORD);
 		const id = /^entries:(\d+) \(conversation \d+\): .*quokkazanzibar/m.exec(text)?.[1];
 		expect(id).toBeDefined();
@@ -97,6 +127,8 @@ describe("log of the host", { timeout: 30_000 }, () => {
 		expect(columns).toBe('["id","record"]');
 		expect(row).toContain(WORD);
 		expect(rest).toEqual([]);
+
+		expect(storeSnapshot()).toEqual(before);
 	});
 
 	it("gives the hits of the memory tool to the host agent and to a child", async () => {
@@ -115,7 +147,7 @@ describe("log of the host", { timeout: 30_000 }, () => {
 	});
 
 	it("refuses each sql query that is not one SELECT statement, and leaves the store as it was", async () => {
-		const before = storeNames();
+		const before = storeSnapshot();
 		await logText("search", WORD);
 		await logText("sql", "SELECT name FROM sqlite_master");
 		await logText("sql", "SELECT * FROM pragma_table_info('entries')");
@@ -136,7 +168,7 @@ describe("log of the host", { timeout: 30_000 }, () => {
 			await expect(logText("sql", query), query).rejects.toThrow(SQL_REFUSAL);
 		}
 
-		expect(storeNames()).toEqual(before);
+		expect(storeSnapshot()).toEqual(before);
 	});
 
 	it("caps the rows of sql, and shows a blob by its size", async () => {
