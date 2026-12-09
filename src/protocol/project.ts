@@ -26,13 +26,10 @@ import { type Static, Type } from "typebox";
 export const PROJECT_EXTENSION = "harness-project";
 
 /**
- * The name of the durable extension with the `memory` tool and the memory section of the system prompt. Only the host
- * agent gets it: the entry lists it in `uninherited`, so `children.open` removes it from each child.
+ * The name of the durable extension with the `memory` tool, the read-only search of the log of the host. Each child
+ * inherits it.
  */
-export const MEMORY_EXTENSION = "harness-memory";
-
-/** The key of the system prompt section with the memory of the host agent. */
-export const MEMORY_SECTION = "memory";
+export const LOG_EXTENSION = "harness-log";
 
 /** Who said or wrote something: the ID of a person, or `user`. */
 export const Author = Type.Union([LocalId, Type.Literal("user")]);
@@ -351,10 +348,10 @@ export const DigestReply = Type.Object({ text: Type.Optional(Type.String()) });
 
 export type DigestReply = Static<typeof DigestReply>;
 
-/** The reply to a `memory` request. */
-export const MemoryReply = Type.Object({ text: Type.String() });
+/** The reply to a `log` request: the hits of `search`, or the rows of `sql`, as text. */
+export const LogReply = Type.Object({ text: Type.String() });
 
-export type MemoryReply = Static<typeof MemoryReply>;
+export type LogReply = Static<typeof LogReply>;
 
 export const PersonList = Type.Object({ persons: Type.Array(Person) });
 

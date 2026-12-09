@@ -31,6 +31,9 @@ import { FileMessage, OutFileMessage } from "../protocol/store-file.ts";
 /** A table whose last ID `sqlite_sequence` keeps and the store reads or sets. */
 type SequenceTable = "project_rule" | "project_parley" | "project_item";
 
+/** The file of the host that holds the project store, in the state directory of the host. */
+export const DURABLE_FILE = "durable.sqlite";
+
 /**
  * The tables. An author that is `user` is NULL in its person column. The evidence of a parley is a JSON array of texts.
  * An edge keeps the order of its writes by its row ID. The repository of an item is the name of a repository.

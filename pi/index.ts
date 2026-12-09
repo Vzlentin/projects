@@ -1,6 +1,7 @@
 /**
  * The `thread`, `rule`, `parley` and `item` tools of the store of the project, the digest and the rules section, the
- * `memory` tool and the memory section, `/rules`, and `/drafts`, which copies a draft of a thread and marks it sent.
+ * `memory` tool, which searches the log of the host, `/rules`, and `/drafts`, which copies a draft of a thread and
+ * marks it sent.
  * They use the modules of `@vzlentin/projects`, the dependency of this package, from its built `dist/`, and the harness
  * of that package, whose client starts the host of that install. The `.bin` folder that holds its `projects` command
  * goes last on `PATH`.
@@ -11,7 +12,7 @@ import { delimiter, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { copyToClipboard, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { registerDrafts } from "./drafts.ts";
-import { registerMemory } from "./memory.ts";
+import { registerLog } from "./log.ts";
 import { registerProject } from "./project.ts";
 import { registerRules } from "./rules.ts";
 
@@ -21,7 +22,7 @@ export type Projects = {
 	readonly tool: typeof import("@vzlentin/harness/tool");
 	readonly protocol: typeof import("@vzlentin/harness/protocol");
 	readonly projectTool: typeof import("../src/project-tool.ts");
-	readonly memoryTool: typeof import("../src/memory-tool.ts");
+	readonly logTool: typeof import("../src/log-tool.ts");
 	readonly projectProtocol: typeof import("../src/protocol/project.ts");
 	readonly requests: typeof import("../src/protocol/requests.ts");
 };
@@ -33,7 +34,7 @@ export default async function projectsExtension(pi: ExtensionAPI): Promise<void>
 	putProjectsBinLast(require);
 	const projects = await loadProjects(require);
 	registerProject(pi, projects);
-	registerMemory(pi, projects);
+	registerLog(pi, projects);
 	registerRules(pi, projects);
 	registerDrafts(pi, projects, copyToClipboard);
 }
@@ -67,16 +68,16 @@ async function loadProjects(require: NodeJS.Require): Promise<Projects> {
 		"@vzlentin/harness/tool",
 		"@vzlentin/harness/protocol",
 		`${PROJECTS_PACKAGE}/project-tool`,
-		`${PROJECTS_PACKAGE}/memory-tool`,
+		`${PROJECTS_PACKAGE}/log-tool`,
 		`${PROJECTS_PACKAGE}/protocol/project`,
 		`${PROJECTS_PACKAGE}/protocol/requests`,
 	];
 
-	const [client, tool, protocol, projectTool, memoryTool, projectProtocol, requests] = await Promise.all(
+	const [client, tool, protocol, projectTool, logTool, projectProtocol, requests] = await Promise.all(
 		specifiers.map((specifier) => import(pathToFileURL(fromProjects.resolve(specifier)).href)),
 	);
 
 	// SAFETY: these are the built modules of the projects package and of its harness, whose declarations the `Projects`
 	// type comes from.
-	return { client, tool, protocol, projectTool, memoryTool, projectProtocol, requests } as Projects;
+	return { client, tool, protocol, projectTool, logTool, projectProtocol, requests } as Projects;
 }

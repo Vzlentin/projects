@@ -9,7 +9,7 @@ import type { ProjectRequest, Replies } from "../protocol/requests.ts";
 import { nextDigest, recordDigest } from "./digest.ts";
 import { stageItem, stageItems } from "./item-stage.ts";
 import { addItem, linkItem, readItemBothWays, readItemWorkers, setItem, unlinkItem } from "./items.ts";
-import { answerMemory, type HostMemory } from "./memory.ts";
+import { answerLog } from "./log-search.ts";
 import {
 	dropAskRef,
 	endParley,
@@ -52,10 +52,10 @@ export type ProjectsHost = Pick<
 	| "stop"
 	| "stopAfterTurn"
 	| "unserve"
+	| "stateDir"
+	| "settings"
 > &
 	Omit<EntryOpen, "db"> & {
-		/** The memory of the host agent, for the `memory` requests. */
-		readonly memory: HostMemory;
 		/** The persons, the threads, the messages, the rules, the parleys, the items with their edges and the repositories. */
 		readonly store: ProjectStore;
 	};
@@ -67,12 +67,10 @@ export type HandledRequest = Exclude<ProjectRequest, { type: "watch-project" }>;
 export function handleProject<T extends HandledRequest["type"]>(
 	request: Extract<HandledRequest, { type: T }>,
 	host: ProjectsHost,
-	signal: AbortSignal,
 ): Promise<Replies[T]>;
 export async function handleProject(
 	request: HandledRequest,
 	host: ProjectsHost,
-	signal: AbortSignal,
 ): Promise<Replies[HandledRequest["type"]]> {
 	switch (request.type) {
 		case "person":
@@ -83,8 +81,8 @@ export async function handleProject(
 			return message(request, host);
 		case "digest":
 			return digest(request.caller, request.head, host);
-		case "memory":
-			return answerMemory(request, host.memory, signal);
+		case "log":
+			return answerLog(request, host);
 		case "rule":
 			return rule(request, host);
 		case "parley":

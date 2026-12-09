@@ -42,6 +42,12 @@ describe("the projects entry", () => {
 			await expect(requestEntry({ type: "rule", action: "list" }, { start: false })).rejects.toThrow(
 				'no loaded entry serves request type "rule"',
 			);
+
+			for (const type of ["memory", "log"]) {
+				await expect(requestEntry({ type, action: "search", query: "x" }, { start: false })).rejects.toThrow(
+					`no loaded entry serves request type "${type}"`,
+				);
+			}
 		} finally {
 			await host.close();
 		}

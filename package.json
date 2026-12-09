@@ -23,9 +23,9 @@
 			"types": "./dist/project-tool.d.ts",
 			"default": "./dist/project-tool.js"
 		},
-		"./memory-tool": {
-			"types": "./dist/memory-tool.d.ts",
-			"default": "./dist/memory-tool.js"
+		"./log-tool": {
+			"types": "./dist/log-tool.d.ts",
+			"default": "./dist/log-tool.js"
 		},
 		"./protocol/*": {
 			"types": "./dist/protocol/*.d.ts",
@@ -46,11 +46,8 @@
 	"dependencies": {
 		"@earendil-works/chord": "1.7.0",
 		"@earendil-works/pi-ai": "1.7.0",
-		"@earendil-works/pi-codemode": "1.7.0",
 		"@earendil-works/pi-coding-agent": "1.7.0",
 		"@earendil-works/pi-durable": "1.7.0",
-		"@earendil-works/pi-mcp": "1.7.0",
-		"@earendil-works/pi-tui": "1.7.0",
 		"@vzlentin/harness": "git+https://github.com/Vzlentin/harness.git#75f1ff89e4272f6b66897af878058068df4b5804",
 		"typebox": "1.3.27"
 	},

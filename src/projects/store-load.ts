@@ -10,10 +10,7 @@ import { takeLock } from "@vzlentin/harness/lock";
 import { STORE_LOCK_WAIT_MS, statePaths } from "@vzlentin/harness/protocol";
 import { isMovedTodo } from "../protocol/item-move.ts";
 import { parseStoreFile, type StoreCounts, storeCounts, type StoreFile } from "../protocol/store-file.ts";
-import { ProjectStore, type StoreReader } from "./project-store.ts";
-
-/** The file of the host that holds the project store, in the state directory of the host. */
-const DURABLE_FILE = "durable.sqlite";
+import { DURABLE_FILE, ProjectStore, type StoreReader } from "./project-store.ts";
 
 /** The files that SQLite keeps beside a database file. */
 const SIDE_FILES = ["", "-wal", "-shm", "-journal"];

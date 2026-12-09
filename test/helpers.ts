@@ -385,7 +385,6 @@ export function called(prompt: string): number {
 export type TestSettings = {
 	readonly agentDepthLimit?: number;
 	readonly subagentModel?: string;
-	readonly memoryModel?: string;
 	readonly defaultProvider?: string;
 	readonly defaultModel?: string;
 };
@@ -719,7 +718,6 @@ export async function setUp(): Promise<void> {
 		"PI_SESSION_FILE",
 		"HC_TERMINAL_ID",
 		"HARNESS_HOST",
-		"MEMORY_DIR",
 		"VAULT",
 		// Node warns on stderr when both are set, and the tests compare stderr.
 		"FORCE_COLOR",

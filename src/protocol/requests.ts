@@ -17,7 +17,7 @@ import {
 import type { ProjectState } from "./project-watch.ts";
 import {
 	type DigestReply,
-	type MemoryReply,
+	type LogReply,
 	type Message,
 	MessageDelete,
 	MessageEdit,
@@ -47,7 +47,7 @@ import {
 } from "./project.ts";
 
 /**
- * One request line of a type that the projects entry serves: the persons, threads, messages, digests, memory, rules,
+ * One request line of a type that the projects entry serves: the persons, threads, messages, digests, log, rules,
  * parleys, items and the watch of the project. The entry checks it with the branches of its type.
  */
 export const ProjectRequestLine = Type.Union([
@@ -104,17 +104,19 @@ export const ProjectRequestLine = Type.Union([
 	 * session sends it before each turn, with the ID of its newest compaction entry as `head`.
 	 */
 	Type.Object({ type: Type.Literal("digest"), caller: Type.String(), head: Type.Optional(Type.String()) }),
-	/** Saves `text` as a memory of the host agent, and replies with the `Saved as #<N>.` line of OptMem. */
-	Type.Object({ type: Type.Literal("memory"), action: Type.Literal("note"), text: Type.String() }),
-	/** Replies with the memories of the host agent that match the regex `pattern`. */
-	Type.Object({ type: Type.Literal("memory"), action: Type.Literal("recall"), pattern: Type.String() }),
-	/** Replies with the two halves of the node `block` of the memory of the host agent. */
-	Type.Object({ type: Type.Literal("memory"), action: Type.Literal("zoom"), block: Type.String() }),
 	/**
-	 * Replies with the memory of the host agent as the text of the memory section, or with an empty text for an empty
-	 * memory. A Pi session sends it at its first turn.
+	 * Replies with the hits of the FTS5 query `query` in the index of the log, best first, at most `limit` of them: the
+	 * entries of the host and the lines of the Pi session files of its directory. It reads `durable.sqlite`, changes
+	 * nothing in it, and writes only to the index file `log-index.sqlite`.
 	 */
-	Type.Object({ type: Type.Literal("memory"), action: Type.Literal("snapshot") }),
+	Type.Object({
+		type: Type.Literal("log"),
+		action: Type.Literal("search"),
+		query: Type.String(),
+		limit: Type.Optional(Type.Integer({ minimum: 1 })),
+	}),
+	/** Replies with the rows of `query`, one `SELECT` statement on `durable.sqlite`, which it runs read-only. */
+	Type.Object({ type: Type.Literal("log"), action: Type.Literal("sql"), query: Type.String() }),
 	/** Adds an open rule with its source message, which can name the rule `replaces`, and replies with it. */
 	Type.Object({
 		type: Type.Literal("rule"),
@@ -253,8 +255,8 @@ export type Replies = {
 	readonly thread: Thread | ThreadList | ThreadMessages;
 	readonly message: Message;
 	readonly digest: DigestReply;
-	/** The output of OptMem, or the memory section of `snapshot`, with an empty text for an empty memory. */
-	readonly memory: MemoryReply;
+	/** The hits of `search`, or the rows of `sql`, as text. */
+	readonly log: LogReply;
 	/** The rule of `set`, `decide`, `retire`, `delete`, `edit` and `create`, or the rules of `list`. */
 	readonly rule: Rule | RuleList;
 	/** The parley and its asks of `take` and `read`, the parley of `end`, or the parleys of `list`. */

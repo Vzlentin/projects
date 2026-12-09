@@ -1,25 +1,23 @@
 /**
  * The projects entry: the work of a project behind the entry API of the host. It serves the persons, threads,
- * messages, rules, parleys, items, repositories, the digest, the memory of the host agent and the watch of the
- * project, the `ask` requests with their parleys, the checks of the labels `parley:<slug>` and `item:<id>`, the digest
- * before each input of the host agent, the contracts of the answered read-backs, and the items that the reports of
- * their workers close.
+ * messages, rules, parleys, items, repositories, the digest, the read-only search of the log of the host and the watch
+ * of the project, the `ask` requests with their parleys, the checks of the labels `parley:<slug>` and `item:<id>`, the
+ * digest before each input of the host agent, the contracts of the answered read-backs, and the items that the reports
+ * of their workers close.
  * At the open of the host, it opens the project store on the handle of `durable.sqlite` that the host gives, moves an
  * old store to items and labels, and stops the workers of the work that ended.
  */
 import { copyJson, type JsonValue } from "@earendil-works/chord/json";
 import type { Entry, EntryLine, EntryOpen, EntryOptions, EntryRequest } from "@vzlentin/harness/entry-api";
-import { memoryDir } from "@vzlentin/harness/hosts";
 import { type TSchema, Type } from "typebox";
 import { Value } from "typebox/value";
+import { logToolExtension } from "../log-tool.ts";
 import { projectToolsExtension } from "../project-tool.ts";
-import { MEMORY_EXTENSION } from "../protocol/project.ts";
 import { type ProjectRequest, ProjectRequestLine, type Replies } from "../protocol/requests.ts";
 import { digestHook } from "./digest.ts";
 import { migrateTodos } from "./item-migration.ts";
 import { itemReports } from "./item-reports.ts";
 import { migrateLabels } from "./label-migration.ts";
-import { Compressor, type HostMemory, memoryExtension } from "./memory.ts";
 import { parleyReaction } from "./parleys.ts";
 import { ProjectStore } from "./project-store.ts";
 import { serveProjectWatch } from "./project-watch.ts";
@@ -48,7 +46,7 @@ const PROJECT_PASSIVE = {
 	repo: listOrRead,
 	message: active,
 	digest: active,
-	memory: active,
+	log: passive,
 } satisfies { readonly [T in ProjectRequest["type"]]: (request: EntryLine) => boolean };
 
 /**
@@ -59,16 +57,13 @@ type Opened = Omit<EntryOpen, "db"> & Pick<ProjectsHost, "store">;
 
 /** The projects entry, with the handles of the host in `options`. */
 export default function projects(options: EntryOptions): Entry {
-	const { place, warn, settings, scope } = options;
-	// The compressions of the memory of the host agent, which run in the background.
-	const compressor = new Compressor({ settings, models: place.models, warn });
-	const memory: HostMemory = { compressor, dir: () => memoryDir(options.host, options.cwd) };
+	const { scope } = options;
 	let opened: Opened | undefined;
 
 	const host = (): ProjectsHost => {
 		if (opened === undefined) throw new Error("The host is not open yet");
 
-		return { ...options, ...opened, memory };
+		return { ...options, ...opened };
 	};
 
 	const requests: EntryRequest[] = Object.entries(PROJECT_PASSIVE).map(([type, isPassive]) =>
@@ -83,18 +78,16 @@ export default function projects(options: EntryOptions): Entry {
 					type,
 					schema: schemaOf(type),
 					passive: isPassive,
-					handle: async (line, { signal }) => json(await handleProject(projectRequest(line), host(), signal)),
+					handle: async (line) => json(await handleProject(projectRequest(line), host())),
 				},
 	);
 
 	return {
 		extensions: [
 			rulesExtension(() => host().store),
-			memoryExtension(memory, scope),
+			logToolExtension(options.durable, { Type }, scope),
 			projectToolsExtension(options.durable, { Type }, scope),
 		],
-		// Only the host agent has the memory: no child inherits it, at any depth.
-		uninherited: [MEMORY_EXTENSION],
 		requests,
 		input: digestHook(host),
 		answeredAsk: (event, handlerOptions) => parleyReaction(host())(event, handlerOptions),
@@ -114,10 +107,7 @@ export default function projects(options: EntryOptions): Entry {
 
 			await stopEndedWork(host());
 		},
-		busy: () => compressor.running > 0,
-		close: async () => {
-			await compressor.close();
-		},
+		close: async () => {},
 	};
 }
 
