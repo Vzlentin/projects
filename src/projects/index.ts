@@ -24,7 +24,13 @@ import { rulesExtension } from "./rules-section.ts";
 import { workLabelChecks } from "./work-state.ts";
 import { stopEndedWork } from "./work-workers.ts";
 
-/** The version of the protocol of the requests of the projects entry, which the `hello` reply gives. */
+/**
+ * The version of the protocol of the requests of the projects entry, which the `hello` reply gives, for information
+ * only: no side refuses on it. The protocol only adds: a change adds an optional request field, a reply field or a
+ * request type, and never removes, renames or narrows a field, a type, an enum or a bound, makes an optional field
+ * required, or makes a required field optional. `test/protocol-schema.test.ts` checks this against
+ * `test/fixtures/protocol-schemas.json`.
+ */
 export const PROJECTS_PROTOCOL_VERSION = 1;
 
 const passive = () => true;

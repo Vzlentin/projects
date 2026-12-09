@@ -1,16 +1,44 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
+import { createConnection } from "node:net";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { request, requestEntry } from "@vzlentin/harness/client";
 import { entriesPath } from "@vzlentin/harness/entries";
-import { statePaths } from "@vzlentin/harness/protocol";
+import { MAIN_HOST } from "@vzlentin/harness/hosts";
+import { onLines, statePaths } from "@vzlentin/harness/protocol";
 import { Value } from "typebox/value";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import { PROJECTS_PROTOCOL_VERSION } from "../src/projects/index.ts";
 import { ParleyAsks, RuleList } from "../src/protocol/project.ts";
 import { StoreFile } from "../src/protocol/store-file.ts";
 import { createHost, newHost, send, setUp, startHost, tearDown } from "./helpers.ts";
+
+/** The request lines of a client of an older protocol, with only the required keys of their snapshot branches. */
+const OLDER_LINES = [
+	{ type: "item", action: "add", caller: "cli", title: "Older client" },
+	{ type: "item", action: "list" },
+	{ type: "rule", action: "list" },
+];
+
+/** The replies of the main host to raw request lines, sent in order on one connection. */
+function rawReplies(lines: readonly object[]): Promise<unknown[]> {
+	const socket = createConnection(statePaths(MAIN_HOST).socket);
+	const replies: unknown[] = [];
+
+	return new Promise((resolveReplies, rejectReplies) => {
+		socket.once("error", rejectReplies);
+		onLines(socket, (reply) => {
+			replies.push(JSON.parse(reply));
+
+			if (replies.length === lines.length) {
+				socket.destroy();
+				resolveReplies(replies);
+			}
+		});
+		socket.write(lines.map((line) => `${JSON.stringify(line)}\n`).join(""));
+	});
+}
 
 beforeEach(setUp);
 
@@ -30,6 +58,21 @@ describe("the projects entry", () => {
 			await expect(requestEntry({ type: "watch-project" }, { start: false })).rejects.toThrow(
 				'no loaded entry serves request type "watch-project"',
 			);
+		} finally {
+			await host.close();
+		}
+	});
+
+	it("serves a client of an older protocol that sends only the required keys", async () => {
+		const host = await startHost();
+
+		try {
+			const [hello, added, items, rules] = await rawReplies([{ type: "hello", version: 0 }, ...OLDER_LINES]);
+
+			expect(hello).toMatchObject({ ok: true, value: { entries: { projects: 1 } } });
+			expect(added).toMatchObject({ ok: true, value: { id: 1, title: "Older client", state: "open" } });
+			expect(items).toMatchObject({ ok: true, value: { items: [{ id: 1, title: "Older client" }] } });
+			expect(rules).toMatchObject({ ok: true, value: { rules: [] } });
 		} finally {
 			await host.close();
 		}

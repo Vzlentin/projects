@@ -45,6 +45,7 @@ export default defineConfig({
 			"tools/oxlint/anti-slop/**",
 			".release-please-manifest.json",
 			"CHANGELOG.md",
+			"test/fixtures/protocol-schemas.json",
 			// A copy of the cases of the gate spike, kept as it was recorded.
 			"test/fixtures/gate-cases.json",
 		],
