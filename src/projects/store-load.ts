@@ -68,13 +68,12 @@ export async function loadStore(host: string, path: string): Promise<StoreCounts
 
 /**
  * Writes the persons, the threads with their messages, the rules, the parleys, the repositories and the items with
- * their edges of `file` into `store` in one transaction, with the IDs of the file. A failure rolls `store` back. The write tells no
- * listener. A rule with a source gets the thread of its source message. The highest ID that a rule had becomes
- * `lastRule`, and the highest ID that an item had `lastItem`, when it is higher. It always writes the counter of the
- * IDs of items.
+ * their edges of `file` into `store` in one transaction, with the IDs of the file. A failure rolls `store` back. A
+ * rule with a source gets the thread of its source message. The highest ID that a rule had becomes `lastRule`, and the
+ * highest ID that an item had `lastItem`, when it is higher. It always writes the counter of the IDs of items.
  */
 async function writeStoreFile(store: ProjectStore, file: StoreFile): Promise<void> {
-	await store.transaction(async (tx) => {
+	await store.write(async (tx) => {
 		const threads = new Map<number, number>();
 
 		for (const person of file.persons) await tx.addPerson(person);

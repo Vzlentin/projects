@@ -106,7 +106,7 @@ export async function editMessage(tx: StoreTx, input: MessageEdit, by: string): 
 export async function deleteMessage(tx: StoreTx, input: MessageDelete): Promise<Message> {
 	const found = await tx.message(input.message);
 	await releaseSource(tx, found.id);
-	await tx.removeMessage(found);
+	await tx.removeMessage(found.id);
 
 	return replyMessage(found);
 }

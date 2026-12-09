@@ -374,11 +374,6 @@ export const ThreadMessages = Type.Object({ thread: Thread, messages: Type.Array
 
 export type ThreadMessages = Static<typeof ThreadMessages>;
 
-/** A thread of `watch-project`, with its messages in the state `draft` or `sent`, oldest first. */
-export const ProjectThread = Type.Object({ ...Thread.properties, waits: Type.Array(Message) });
-
-export type ProjectThread = Static<typeof ProjectThread>;
-
 /** The names of the persons, by ID. */
 export type PersonNames = ReadonlyMap<number, string>;
 

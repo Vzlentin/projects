@@ -1,7 +1,5 @@
 import { execFile } from "node:child_process";
-import { once } from "node:events";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { createConnection, type Socket } from "node:net";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
@@ -43,7 +41,6 @@ import {
 	AskWrite,
 	type ChildInfo,
 	type EntryRequestLine,
-	onLines,
 	ParleyAsks,
 	type Replies,
 	type Request,
@@ -53,12 +50,10 @@ import {
 	type Target,
 	type WatchLine,
 } from "@vzlentin/harness/protocol";
-import { Type } from "typebox";
 import { Value } from "typebox/value";
 import { expect, vi } from "vite-plus/test";
 import { ProjectStore } from "../src/projects/project-store.ts";
 import { ItemList } from "../src/protocol/item.ts";
-import { ProjectEvent, ProjectState } from "../src/protocol/project-watch.ts";
 import type { ProjectRequest, Replies as ProjectReplies } from "../src/protocol/requests.ts";
 import { STORE_FILE_VERSION, type StoreFile } from "../src/protocol/store-file.ts";
 import { fixtureHandles } from "./fixtures/projects.ts";
@@ -332,42 +327,6 @@ export async function readStores(host: string): Promise<StoreFile> {
 	} finally {
 		await harness.close(BACKGROUND_CONTEXT);
 	}
-}
-
-/** One line of a project watch: the reply, or an event. */
-const ProjectWatchLine = Type.Union([
-	Type.Object({ ok: Type.Literal(true), value: ProjectState }),
-	Type.Object({ event: ProjectEvent }),
-]);
-
-/**
- * A `watch-project` request of the host `host` on a socket of its own: its socket, the state of the reply, and the
- * events that came so far.
- */
-export async function watchProject(
-	host: string,
-): Promise<{ socket: Socket; state: ProjectState; events: ProjectEvent[] }> {
-	const socket = createConnection(statePaths(host).socket);
-	await once(socket, "connect");
-	const replies: ProjectState[] = [];
-	const events: ProjectEvent[] = [];
-
-	onLines(socket, (line) => {
-		const parsed: unknown = JSON.parse(line);
-
-		if (!Value.Check(ProjectWatchLine, parsed)) throw new Error(`not a line of a project watch: ${line.slice(0, 200)}`);
-
-		if ("ok" in parsed) replies.push(parsed.value);
-		else events.push(parsed.event);
-	});
-
-	socket.write(`${JSON.stringify({ type: "watch-project" })}\n`);
-	await until(() => replies.length > 0);
-	const [state] = replies;
-
-	if (state === undefined) throw new Error("no reply");
-
-	return { socket, state, events };
 }
 
 /** Polls `check` for up to 10 s. */

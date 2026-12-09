@@ -26,6 +26,10 @@ describe("the projects entry", () => {
 
 			const rules = await requestEntry({ type: "rule", action: "list" }, { start: false });
 			expect(Value.Parse(RuleList, rules)).toEqual({ rules: [] });
+
+			await expect(requestEntry({ type: "watch-project" }, { start: false })).rejects.toThrow(
+				'no loaded entry serves request type "watch-project"',
+			);
 		} finally {
 			await host.close();
 		}

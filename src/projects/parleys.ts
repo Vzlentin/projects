@@ -59,20 +59,19 @@ type OpenParley = Extract<Parley, { readonly status: "open" }>;
  * `parley:<slug> shapes item:<item>` with the checks of `item link`. An ask of the round with `ask`, the number of an
  * open ask of its open parley, replaces the question of that ask, which keeps its number. The new asks of a parley take
  * the next numbers of that parley. The round is one commit of `harness`: the replaced asks change first, then the parley
- * and its edge go to `store` in one write in the callback of that commit, then the new asks come. The listeners of `store` hear about the round only after the commit settles, so that
- * they read the parley and its asks together. The store write commits before the asks: after a crash between the two,
- * the parley and its edge stay, and the replaced questions and the new asks are lost. A new round to the same slug
- * completes the parley.
+ * and its edge go to `store` in one write in the callback of that commit, then the new asks come. The store write
+ * commits before the asks: after a crash between the two, the parley and its edge stay, and the replaced questions and
+ * the new asks are lost. A new round to the same slug completes the parley.
  */
 export async function writeRound(
 	harness: Pick<Harness, "commit">,
-	store: Pick<ProjectStore, "write" | "writeAcross" | "parley" | "parleyBySlug">,
+	store: Pick<ProjectStore, "write" | "parley" | "parleyBySlug">,
 	asks: EntryAsks,
 	round: AskRound,
 	by: string,
 	context: Context,
 ): Promise<AskWrite> {
-	return store.writeAcross(() => harness.commit((tx) => roundIn(tx, store, asks, round, by), context));
+	return harness.commit((tx) => roundIn(tx, store, asks, round, by), context);
 }
 
 /** Writes the round `round` of `writeRound` in the commit `tx`. */
@@ -241,43 +240,41 @@ const DROPPED_OPEN = "None: the parley was dropped while open.";
  * Ends the parley `slug` with the status `status` for the caller `by`, and gives the parley. A contract ends as done or
  * dropped, and a contract that shapes an open item fails: the close of its last item ends it. An open parley ends only
  * as dropped: its open asks are dropped, and it keeps its design sense, or gets `DROPPED_OPEN` when it has none. The end
- * is one commit of `harness`: the asks drop first, and the parley goes to `store` last. The listeners of `store` hear
- * about the end only after the commit settles. The store write commits before the asks: after a crash between the
- * two, an open parley is `dropped` and its open asks stay open. The end of a contract writes no ask.
+ * is one commit of `harness`: the asks drop first, and the parley goes to `store` last. The store write commits before
+ * the asks: after a crash between the two, an open parley is `dropped` and its open asks stay open. The end of a
+ * contract writes no ask.
  */
 export async function endParley(
 	harness: Pick<Harness, "commit">,
-	store: Pick<ProjectStore, "write" | "writeAcross" | "parleyBySlug">,
+	store: Pick<ProjectStore, "write" | "parleyBySlug">,
 	asks: EntryAsks,
 	{ slug, status, by }: { readonly slug: string; readonly status: ParleyEnd; readonly by: string },
 	context: Context,
 ): Promise<Parley> {
-	return store.writeAcross(() =>
-		harness.commit(async (tx) => {
-			const parley = await store.parleyBySlug(slug);
+	return harness.commit(async (tx) => {
+		const parley = await store.parleyBySlug(slug);
 
-			if (parley.status === "open") {
-				if (status !== "dropped") throw new Error(`Parley ${slug} is open: it ends only as dropped`);
-				const open = parleyAsks(await asks.inCommit(tx), parley.id).filter((ask) => ask.state === "open");
+		if (parley.status === "open") {
+			if (status !== "dropped") throw new Error(`Parley ${slug} is open: it ends only as dropped`);
+			const open = parleyAsks(await asks.inCommit(tx), parley.id).filter((ask) => ask.state === "open");
 
-				for (const ask of open) await asks.drop(tx, ask.id, by);
+			for (const ask of open) await asks.drop(tx, ask.id, by);
 
-				const sense = parley.design_sense ?? DROPPED_OPEN;
+			const sense = parley.design_sense ?? DROPPED_OPEN;
 
-				return await store.write(async (stx) => endContract(stx, { ...parley, design_sense: sense }, status, by));
-			}
+			return await store.write(async (stx) => endContract(stx, { ...parley, design_sense: sense }, status, by));
+		}
 
-			if (parley.status !== "contract") {
-				throw new Error(`Parley ${slug} is ${parley.status}: only an open parley or a contract ends`);
-			}
+		if (parley.status !== "contract") {
+			throw new Error(`Parley ${slug} is ${parley.status}: only an open parley or a contract ends`);
+		}
 
-			return await store.write(async (stx) => {
-				await closedWork(stx, parley.slug);
+		return await store.write(async (stx) => {
+			await closedWork(stx, parley.slug);
 
-				return endContract(stx, parley, status, by);
-			});
-		}, context),
-	);
+			return endContract(stx, parley, status, by);
+		});
+	}, context);
 }
 
 /** Fails when the contract `slug` shapes an open item in `tx`. */

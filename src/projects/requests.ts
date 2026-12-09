@@ -48,7 +48,6 @@ export type ProjectsHost = Pick<
 	| "liveWorkers"
 	| "workers"
 	| "labelledTasks"
-	| "workersChange"
 	| "stop"
 	| "stopAfterTurn"
 	| "unserve"
@@ -60,18 +59,15 @@ export type ProjectsHost = Pick<
 		readonly store: ProjectStore;
 	};
 
-/** A request of a type of the project that gets a reply: every type but the watch `watch-project`. */
-export type HandledRequest = Exclude<ProjectRequest, { type: "watch-project" }>;
-
-/** Handles `request`, a request of a type of the project but `watch-project`. */
-export function handleProject<T extends HandledRequest["type"]>(
-	request: Extract<HandledRequest, { type: T }>,
+/** Handles `request`, a request of a type of the project. */
+export function handleProject<T extends ProjectRequest["type"]>(
+	request: Extract<ProjectRequest, { type: T }>,
 	host: ProjectsHost,
 ): Promise<Replies[T]>;
 export async function handleProject(
-	request: HandledRequest,
+	request: ProjectRequest,
 	host: ProjectsHost,
-): Promise<Replies[HandledRequest["type"]]> {
+): Promise<Replies[ProjectRequest["type"]]> {
 	switch (request.type) {
 		case "person":
 			return person(request, host);

@@ -1,9 +1,8 @@
 /**
  * The projects entry: the work of a project behind the entry API of the host. It serves the persons, threads,
- * messages, rules, parleys, items, repositories, the digest, the read-only search of the log of the host and the watch
- * of the project, the `ask` requests with their parleys, the checks of the labels `parley:<slug>` and `item:<id>`, the
- * digest before each input of the host agent, the contracts of the answered read-backs, and the items that the reports
- * of their workers close.
+ * messages, rules, parleys, items, repositories, the digest and the read-only search of the log of the host, the `ask`
+ * requests with their parleys, the checks of the labels `parley:<slug>` and `item:<id>`, the digest before each input
+ * of the host agent, the contracts of the answered read-backs, and the items that the reports of their workers close.
  * At the open of the host, it opens the project store on the handle of `durable.sqlite` that the host gives, moves an
  * old store to items and labels, and stops the workers of the work that ended.
  */
@@ -20,8 +19,7 @@ import { itemReports } from "./item-reports.ts";
 import { migrateLabels } from "./label-migration.ts";
 import { parleyReaction } from "./parleys.ts";
 import { ProjectStore } from "./project-store.ts";
-import { serveProjectWatch } from "./project-watch.ts";
-import { type HandledRequest, handleProject, projectAsk, type ProjectsHost } from "./requests.ts";
+import { handleProject, projectAsk, type ProjectsHost } from "./requests.ts";
 import { rulesExtension } from "./rules-section.ts";
 import { workLabelChecks } from "./work-state.ts";
 import { stopEndedWork } from "./work-workers.ts";
@@ -37,7 +35,6 @@ const listOrRead = (request: EntryLine) => request.action === "list" || request.
 
 /** Whether a request of each type of the project does not count as activity for the idle exit. */
 const PROJECT_PASSIVE = {
-	"watch-project": passive,
 	person: listOrRead,
 	thread: listOrRead,
 	rule: listOrRead,
@@ -66,21 +63,12 @@ export default function projects(options: EntryOptions): Entry {
 		return { ...options, ...opened };
 	};
 
-	const requests: EntryRequest[] = Object.entries(PROJECT_PASSIVE).map(([type, isPassive]) =>
-		type === "watch-project"
-			? {
-					type,
-					schema: schemaOf(type),
-					passive: isPassive,
-					watch: (_request, watch) => serveProjectWatch(host(), watch),
-				}
-			: {
-					type,
-					schema: schemaOf(type),
-					passive: isPassive,
-					handle: async (line) => json(await handleProject(projectRequest(line), host())),
-				},
-	);
+	const requests: EntryRequest[] = Object.entries(PROJECT_PASSIVE).map(([type, isPassive]) => ({
+		type,
+		schema: schemaOf(type),
+		passive: isPassive,
+		handle: async (line) => json(await handleProject(projectRequest(line), host())),
+	}));
 
 	return {
 		extensions: [
@@ -117,16 +105,15 @@ function schemaOf(type: string): TSchema {
 }
 
 /**
- * `line` as a request of the project that gets a reply: the host checked a line of the socket against the schema of
- * its type, and a tool of the host sends a typed request. The host gives the handlers no line of the watch type.
+ * `line` as a request of the project: the host checked a line of the socket against the schema of its type, and a tool
+ * of the host sends a typed request.
  */
-function projectRequest(line: EntryLine): HandledRequest {
-	// SAFETY: the host gives the handler of a type only a line of that type that its schema checked, or a typed request,
-	// and gives no handler a line of the watch type.
-	return line as HandledRequest;
+function projectRequest(line: EntryLine): ProjectRequest {
+	// SAFETY: the host gives the handler of a type only a line of that type that its schema checked, or a typed request.
+	return line as ProjectRequest;
 }
 
 /** The reply `value` as JSON, without its undefined properties. */
-function json(value: Replies[HandledRequest["type"]]): JsonValue {
+function json(value: Replies[ProjectRequest["type"]]): JsonValue {
 	return copyJson(value, { omitUndefinedProperties: true });
 }

@@ -1,11 +1,13 @@
 import { mkdtemp } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync, type SQLOutputValue } from "node:sqlite";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
 import { type Host, runHost } from "@vzlentin/harness/host";
 import { statePaths } from "@vzlentin/harness/protocol";
 import { Value } from "typebox/value";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
+import { sessionDoc } from "../src/projects/project-docs.ts";
 import { WorkItem } from "../src/protocol/item.ts";
 import {
 	DigestReply,
@@ -29,6 +31,7 @@ import {
 	contexts,
 	models,
 	newHost,
+	openDurableHost,
 	requests,
 	root,
 	scripts,
@@ -43,6 +46,10 @@ import {
 /** The first line of the section of the decided rules. */
 const RULES_HEAD =
 	"A rule is what a person of the project said that each agent follows (conduct) or knows as true (domain); only the user puts a rule in effect. Propose a rule with the `rule` tool, and never write a rule into `AGENTS.md`.";
+
+/** The documents of the terms and of the parts of the vault, as an older version kept them in the store. */
+const OLD_TERMS = sessionDoc<{ terms: JsonValue[] }>("harness.terms", () => ({ terms: [] }));
+const OLD_PARTS = sessionDoc<{ parts: JsonValue[] }>("harness.parts", () => ({ parts: [] }));
 
 let host: Host | undefined;
 
@@ -1131,6 +1138,88 @@ describe("the store of the project", { timeout: 30_000 }, () => {
 			expect(cellResults.get(prompt)).toEqual([expect.stringMatching(/^ran-42\s*$/)]);
 		} finally {
 			await started.close();
+		}
+	});
+
+	it("opens a store with the terms and parts documents of an older version, and keeps its persons, rules and threads", async () => {
+		const project = "older";
+		const dir = await mkdtemp(join(root, `${project}-`));
+		expect((await cli(["create", project, "--cwd", dir])).code).toBe(0);
+		let older: Host | undefined = await runHost({ host: project, cwd: dir, models });
+
+		try {
+			const sam = Value.Parse(Person, await send({ type: "person", action: "add", name: "Sam" }, project));
+
+			const thread = Value.Parse(
+				Thread,
+				await send({ type: "thread", action: "add", topic: "Scope", persons: [sam.id] }, project),
+			);
+
+			const asked = Value.Parse(
+				Message,
+				await send(
+					{
+						type: "message",
+						action: "log",
+						caller: "cli",
+						thread: thread.id,
+						from: sam.id,
+						direction: "in",
+						at: 1_000,
+						text: "Which types?",
+					},
+					project,
+				),
+			);
+
+			const rule = Value.Parse(
+				Rule,
+				await send(
+					{
+						type: "rule",
+						action: "set",
+						caller: "cli",
+						name: "scope",
+						kind: "domain",
+						value: "45 and 54.",
+						saidBy: sam.id,
+						source: asked.id,
+					},
+					project,
+				),
+			);
+
+			await older?.close();
+			older = undefined;
+			// An older version kept the terms and the parts of the vault in these documents of the store.
+			const durable = await openDurableHost(join(statePaths(project).dir, "durable.sqlite"), []);
+			const term = { id: 1, name: "mandat", meaning: "A signed order.", avoid: [], saidBy: "user", source: asked.id };
+
+			const part = {
+				id: 1,
+				kind: "table",
+				path: "Scope.md",
+				rules: [rule.id],
+				terms: [1],
+				checked: 1_000,
+				stale: true,
+			};
+
+			await durable.commit(async (tx) => {
+				(await tx.doc(OLD_TERMS)).terms.push({ ...term, at: 1_000, by: "cli" });
+				(await tx.doc(OLD_PARTS)).parts.push({ ...part, by: "cli" });
+			}, BACKGROUND_CONTEXT);
+			await durable.close(BACKGROUND_CONTEXT);
+
+			older = await runHost({ host: project, cwd: dir, models });
+
+			expect(await send({ type: "person", action: "list" }, project)).toEqual({ persons: [sam] });
+			expect(await send({ type: "rule", action: "list" }, project)).toEqual({ rules: [rule] });
+			expect(await send({ type: "thread", action: "list" }, project)).toEqual({
+				threads: [{ ...thread, last: asked.at }],
+			});
+		} finally {
+			await older?.close();
 		}
 	});
 

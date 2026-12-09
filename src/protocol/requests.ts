@@ -14,7 +14,6 @@ import {
 	type RepositoryList,
 	type StagedItem,
 } from "./item.ts";
-import type { ProjectState } from "./project-watch.ts";
 import {
 	type DigestReply,
 	type LogReply,
@@ -48,7 +47,7 @@ import {
 
 /**
  * One request line of a type that the projects entry serves: the persons, threads, messages, digests, log, rules,
- * parleys, items and the watch of the project. The entry checks it with the branches of its type.
+ * parleys, items and repositories of the project. The entry checks it with the branches of its type.
  */
 export const ProjectRequestLine = Type.Union([
 	/** Adds a person, and replies with it. */
@@ -237,18 +236,12 @@ export const ProjectRequestLine = Type.Union([
 	}),
 	/** Replies with the repositories of the project, in name order. */
 	Type.Object({ type: Type.Literal("repo"), action: Type.Literal("list") }),
-	/**
-	 * Replies with the persons, rules, threads with their waits, parleys and asks of the project, then
-	 * sends one `{ event: ProjectEvent }` line after the commits that change them. It needs a connection.
-	 */
-	Type.Object({ type: Type.Literal("watch-project") }),
 ]);
 
 export type ProjectRequest = Static<typeof ProjectRequestLine>;
 
 /** The value of the reply to each request type of the projects entry. */
 export type Replies = {
-	readonly "watch-project": ProjectState;
 	/** The person of `add`, or the persons of `list`. */
 	readonly person: Person | PersonList;
 	/** The thread of `add` and `join`, the threads of `list`, or the thread and its messages of `read`. */

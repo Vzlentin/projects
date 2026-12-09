@@ -2,10 +2,8 @@
  * The project store: the persons, the threads with their persons, the messages, the rules, the parleys, the work
  * items with their edges, and the repositories of the project, as plain tables in `durable.sqlite`. Each table and each index has a name that
  * starts with `project_`. The store runs on the handle of `durable.sqlite` that the host opens, and never closes it.
- * The host is the only writer: a write is one transaction, and the store tells its listeners the table and the ID of
- * each object that it changed, after the commit, or after the `harness.commit` that the write is part of. A plain
- * transaction, such as the import of a store file, tells no listener. Each table gives the next ID of its list and
- * never gives an ID again. The edges give the items of each end, and the `needs` edges that go to an item.
+ * The host is the only writer: a write is one transaction. Each table gives the next ID of its list and never gives an
+ * ID again. The edges give the items of each end, and the `needs` edges that go to an item.
  *
  * The callback of `harness.commit` runs before the storage transaction of that commit, so a store write in the callback
  * and the commit of the asks are two transactions: the store write commits first. A store write must not call the
@@ -156,21 +154,6 @@ const MessageRow = Type.Object({
 	changedAt: Type.Optional(Message.properties.at),
 	changedBy: Type.Optional(Message.properties.by),
 });
-
-/** A table whose objects a write tells its listeners. */
-export type ChangedTable = "person" | "thread" | "message" | "rule" | "parley" | "item";
-
-/**
- * A change of a write: the table and the ID of an object that it added, changed or removed. A change of an edge is a
- * change of its item.
- */
-export type StoreChange = { readonly table: ChangedTable; readonly id: number };
-
-/**
- * A listener of the writes. It gets one change for each object that a write changed, in the order of their last change.
- * It must not throw and must not call the store.
- */
-export type StoreListener = (changes: readonly StoreChange[]) => void;
 
 /** The message of a call of the store while a write of the same context runs. */
 const WRITE_IN_PROGRESS = "A write of the project store is in progress";
@@ -404,16 +387,8 @@ export class StoreReader {
 	}
 }
 
-/** The writes of one transaction of the store, which record what they change. */
+/** The writes of one transaction of the store. */
 export class StoreTx extends StoreReader {
-	/** The objects that the writes changed, by `<table>:<id>`, in the order of their last change. */
-	readonly #changed = new Map<string, StoreChange>();
-
-	/** One change for each object that the writes changed, in the order of their last change. */
-	changes(): StoreChange[] {
-		return [...this.#changed.values()];
-	}
-
 	/** Adds the person `person`, with the next ID when it has none, and gives it. */
 	async addPerson(person: Omit<Person, "id"> & { id?: number }): Promise<Person> {
 		const id = await this.#insert(
@@ -421,8 +396,6 @@ export class StoreTx extends StoreReader {
 			person.id ?? null,
 			person.name,
 		);
-
-		this.#record("person", id);
 
 		return { id, name: person.name };
 	}
@@ -436,7 +409,6 @@ export class StoreTx extends StoreReader {
 		);
 
 		for (const person of thread.persons) await this.#join(id, person);
-		this.#record("thread", id);
 
 		return { id, topic: thread.topic, persons: [...thread.persons] };
 	}
@@ -444,7 +416,6 @@ export class StoreTx extends StoreReader {
 	/** Adds the person `person` to the thread `thread`, as its last person. */
 	async joinThread(thread: number, person: number): Promise<void> {
 		await this.#join(thread, person);
-		this.#record("thread", thread);
 	}
 
 	/** Adds the message `message`, with the next ID when it has none, and gives it. */
@@ -454,9 +425,6 @@ export class StoreTx extends StoreReader {
 			message.id ?? null,
 			...messageValues(message),
 		);
-
-		this.#record("message", id);
-		this.#record("thread", message.thread);
 
 		return { ...message, id };
 	}
@@ -468,15 +436,11 @@ export class StoreTx extends StoreReader {
 			...messageValues(message),
 			message.id,
 		);
-		this.#record("message", message.id);
-		this.#record("thread", message.thread);
 	}
 
-	/** Removes the message `message` from its thread. */
-	async removeMessage(message: Pick<FileMessage, "id" | "thread">): Promise<void> {
-		await this.executor.run("DELETE FROM project_message WHERE id = ?", message.id);
-		this.#record("message", message.id);
-		this.#record("thread", message.thread);
+	/** Removes the message `id` from its thread. */
+	async removeMessage(id: number): Promise<void> {
+		await this.executor.run("DELETE FROM project_message WHERE id = ?", id);
 	}
 
 	/** Adds the rule `rule`, with the next ID when it has none, and gives it. */
@@ -486,8 +450,6 @@ export class StoreTx extends StoreReader {
 			rule.id ?? null,
 			...ruleValues(rule),
 		);
-
-		this.#record("rule", id);
 
 		return { ...rule, id };
 	}
@@ -499,13 +461,11 @@ export class StoreTx extends StoreReader {
 			...ruleValues(rule),
 			rule.id,
 		);
-		this.#record("rule", rule.id);
 	}
 
 	/** Removes the rule `id`. Its ID is never given again. */
 	async removeRule(id: number): Promise<void> {
 		await this.executor.run("DELETE FROM project_rule WHERE id = ?", id);
-		this.#record("rule", id);
 	}
 
 	/** Makes `last` the highest ID that a rule had, when it is higher. */
@@ -526,8 +486,6 @@ export class StoreTx extends StoreReader {
 			...parleyValues(parley),
 		);
 
-		this.#record("parley", id);
-
 		return this.parley(id);
 	}
 
@@ -538,7 +496,6 @@ export class StoreTx extends StoreReader {
 			...parleyValues(parley),
 			parley.id,
 		);
-		this.#record("parley", parley.id);
 	}
 
 	/** Adds the item `item` with no edge, with the next ID when it has none, and gives it. */
@@ -548,8 +505,6 @@ export class StoreTx extends StoreReader {
 			item.id ?? null,
 			...itemValues(item),
 		);
-
-		this.#record("item", id);
 
 		return this.item(id);
 	}
@@ -561,7 +516,6 @@ export class StoreTx extends StoreReader {
 			...itemValues(item),
 			item.id,
 		);
-		this.#record("item", item.id);
 	}
 
 	/** Adds the edge `edge` as the last edge of its item. */
@@ -575,7 +529,6 @@ export class StoreTx extends StoreReader {
 			at,
 			by,
 		);
-		this.#record("item", edgeEnds(edge).id);
 	}
 
 	/** Removes the edges with the ends and the kind of `edge`. */
@@ -586,10 +539,9 @@ export class StoreTx extends StoreReader {
 			edge.kind,
 			edge.to,
 		);
-		this.#record("item", edgeEnds(edge).id);
 	}
 
-	/** Adds the repository `repository`. A write tells no listener of it. */
+	/** Adds the repository `repository`. */
 	async addRepository(repository: Repository): Promise<void> {
 		await this.executor.run(
 			"INSERT INTO project_repository (name, path) VALUES (?, ?)",
@@ -631,13 +583,6 @@ export class StoreTx extends StoreReader {
 	async #join(thread: number, person: number): Promise<void> {
 		await this.executor.run("INSERT INTO project_thread_person (thread, person) VALUES (?, ?)", thread, person);
 	}
-
-	/** Records a change of the object `id` of `table`, as its last change. */
-	#record(table: ChangedTable, id: number): void {
-		const key = `${table}:${id}`;
-		this.#changed.delete(key);
-		this.#changed.set(key, { table, id });
-	}
 }
 
 /**
@@ -649,11 +594,6 @@ export class ProjectStore extends StoreReader {
 	readonly #db: SqliteDatabase;
 	/** Marks the context of a write of this store. */
 	readonly #writing = new AsyncLocalStorage<true>();
-	readonly #listeners = new Set<StoreListener>();
-	/** How many `writeAcross` calls run now. */
-	#across = 0;
-	/** The changes of the writes that commit while a `writeAcross` runs, which its listeners get after it. */
-	#deferred: StoreChange[] = [];
 
 	private constructor(db: SqliteDatabase) {
 		super(db);
@@ -675,77 +615,17 @@ export class ProjectStore extends StoreReader {
 	}
 
 	/**
-	 * Runs `fn` in one transaction, and gives its result. A failure of `fn` rolls the transaction back. After the commit,
-	 * each listener gets the changes of the write, when there are any. A write inside a write fails.
+	 * Runs `fn` in one transaction, and gives its result. It commits once `fn` settles, and rolls back when `fn` fails. A
+	 * write inside a write fails.
 	 */
 	async write<T>(fn: (tx: StoreTx) => Promise<T>): Promise<T> {
-		const [result, changes] = await this.#run(fn);
-
-		if (this.#across > 0) this.#deferred.push(...changes);
-		else this.#tell(changes);
-
-		return result;
-	}
-
-	/**
-	 * Runs `outer`, such as a `harness.commit` whose callback writes the store, and gives its result. Each write commits
-	 * at once, but the listeners get the changes of the writes only once `outer` settles, and no `writeAcross` runs: a
-	 * listener then reads the store and the asks with all of their writes.
-	 */
-	async writeAcross<T>(outer: () => Promise<T>): Promise<T> {
-		this.#across += 1;
-
-		try {
-			return await outer();
-		} finally {
-			this.#across -= 1;
-
-			if (this.#across === 0) {
-				const changes = this.#deferred;
-				this.#deferred = [];
-				this.#tell(changes);
-			}
-		}
-	}
-
-	/** Calls `listener` after each write that changes something, and gives the function that stops it. */
-	subscribe(listener: StoreListener): () => void {
-		this.#listeners.add(listener);
-
-		return () => this.#listeners.delete(listener);
-	}
-
-	/**
-	 * Runs `fn` in one transaction, and gives its result. It commits once `fn` settles, and rolls back when `fn` fails. It
-	 * tells no listener. A write inside it fails.
-	 */
-	async transaction<T>(fn: (tx: StoreTx) => Promise<T>): Promise<T> {
-		const [result] = await this.#run(fn);
-
-		return result;
-	}
-
-	/** Runs `fn` in one transaction of the handle, in the context of a write, and gives its result and its changes. */
-	async #run<T>(fn: (tx: StoreTx) => Promise<T>): Promise<readonly [T, StoreChange[]]> {
 		this.#refuseInWrite();
 
-		return this.#db.transaction((handle) =>
-			this.#writing.run(true, async () => {
-				const tx = new StoreTx(handle);
-				const result = await fn(tx);
-
-				return [result, tx.changes()] as const;
-			}),
-		);
+		return this.#db.transaction((handle) => this.#writing.run(true, () => fn(new StoreTx(handle))));
 	}
 
 	#refuseInWrite(): void {
 		if (this.#writing.getStore() !== undefined) throw new Error(WRITE_IN_PROGRESS);
-	}
-
-	/** Gives `changes` to each listener, when there are any. */
-	#tell(changes: readonly StoreChange[]): void {
-		if (changes.length > 0) for (const listener of this.#listeners) listener(changes);
 	}
 }
 

@@ -185,4 +185,42 @@ describe("the stage and the mark of the work items", { timeout: 60_000 }, () => 
 		await send({ type: "ask", action: "drop", caller: "cli", id: elsewhere });
 		expect(await markOf(item.id)).toEqual({ stage: "building", needsYou: false });
 	});
+
+	it("moves an item with no parley to inbox when its child ends, and keeps the item of a child that stays", async () => {
+		const served = await add("Served by the child that ends");
+		const other = await add("Served by a child that stays");
+		const child = await spawnWithId("ending-session", { serves: { item: served.id } });
+		const stays = await spawnWithId("staying-session", { serves: { item: other.id } });
+
+		try {
+			expect(await markOf(served.id)).toEqual({ stage: "building", needsYou: false });
+			expect(await markOf(other.id)).toEqual({ stage: "building", needsYou: false });
+
+			await send({ type: "stop", caller: "ending-session", handle: child.handle });
+			await untilState(child.handle, "ended");
+			expect(await markOf(served.id)).toEqual({ stage: "inbox", needsYou: false });
+			expect(await markOf(other.id)).toEqual({ stage: "building", needsYou: false });
+		} finally {
+			await send({ type: "stop", caller: "staying-session", handle: stays.handle });
+		}
+	});
+
+	it("keeps a run in building while an ask that opened during its task waits, and moves it out with the answer", async () => {
+		const runId = "20261121T090000-a0000004";
+		const item = await add("Run asks while it runs");
+		await link(`run:${runId}`, "serves", `item:${item.id}`);
+
+		const gate = await startRun(runId, "Asking run", [`item:${item.id}`]);
+		expect(await markOf(item.id)).toEqual({ stage: "building", needsYou: false });
+
+		const ask = await askOf(`workflows:${runId}`, "Which branch");
+		expect(await markOf(item.id)).toEqual({ stage: "building", needsYou: true });
+
+		gate.resolve();
+		expect(await send({ type: "wait-task", key: `wf:${runId}#1` })).toMatchObject({ status: "terminal" });
+		expect(await markOf(item.id)).toEqual({ stage: "building", needsYou: true });
+
+		await answer([{ id: ask, answer: "own", label: "main" }]);
+		expect(await markOf(item.id)).toEqual({ stage: "inbox", needsYou: false });
+	});
 });

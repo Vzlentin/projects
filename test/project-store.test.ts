@@ -3,20 +3,17 @@ import { join } from "node:path";
 import type { SqliteDatabase } from "@earendil-works/chord/sqlite";
 import { openNodeSqliteDatabase } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
-import { ProjectStore, type StoreChange } from "../src/projects/project-store.ts";
+import { ProjectStore } from "../src/projects/project-store.ts";
 import { root, setUp, tearDown } from "./helpers.ts";
 
 describe("project store", () => {
 	let db: SqliteDatabase;
 	let store: ProjectStore;
-	let writes: (readonly StoreChange[])[];
 
 	beforeEach(async () => {
 		await setUp();
 		db = await openNodeSqliteDatabase(join(await mkdtemp(join(root, "project-store-")), "durable.sqlite"));
 		store = await ProjectStore.open(db);
-		writes = [];
-		store.subscribe((changes) => writes.push(changes));
 	});
 
 	afterEach(async () => {
@@ -24,91 +21,15 @@ describe("project store", () => {
 		await tearDown();
 	});
 
-	it("tells the table and the ID of each object of a write, in the order of their last change", async () => {
+	it("commits a write once it settles, and rolls a failed one back", async () => {
 		await store.write(async (tx) => {
-			const ann = await tx.addPerson({ name: "Ann" });
-			const bob = await tx.addPerson({ name: "Bob" });
-			const thread = await tx.addThread({ topic: "launch", persons: [ann.id, bob.id] });
-
-			await tx.addMessage({
-				thread: thread.id,
-				from: "user",
-				direction: "out",
-				state: "draft",
-				at: 1,
-				text: "hello",
-				by: "agent",
-				changed: { at: 1, by: "agent" },
-			});
-
-			for (const out of await tx.outMessages(thread.id))
-				await tx.putMessage({ ...out, state: "sent", changed: { at: 2, by: "a" } });
-		});
-
-		expect(writes).toHaveLength(1);
-		expect(writes[0]).toEqual([
-			{ table: "person", id: 1 },
-			{ table: "person", id: 2 },
-			{ table: "message", id: 1 },
-			{ table: "thread", id: 1 },
-		]);
-	});
-
-	it("tells the ID of a removed rule", async () => {
-		const rule = await store.write((tx) =>
-			tx.addRule({ name: "tone", kind: "conduct", value: "short", status: "decided", saidBy: "user", at: 1, by: "a" }),
-		);
-
-		await store.write((tx) => tx.removeRule(rule.id));
-
-		expect(writes[1]).toEqual([{ table: "rule", id: rule.id }]);
-	});
-
-	it("tells a removed message, then its thread", async () => {
-		const message = await store.write(async (tx) => {
-			const ann = await tx.addPerson({ name: "Ann" });
-			const thread = await tx.addThread({ topic: "launch", persons: [ann.id] });
-
-			return await tx.addMessage({
-				thread: thread.id,
-				from: ann.id,
-				direction: "in",
-				state: "received",
-				at: 1,
-				text: "hello",
-				by: "agent",
-			});
-		});
-
-		await store.write((tx) => tx.removeMessage(message));
-
-		expect(writes[1]).toEqual([
-			{ table: "message", id: message.id },
-			{ table: "thread", id: message.thread },
-		]);
-	});
-
-	it("rolls a failed write back and tells no listener", async () => {
-		await expect(
-			store.write(async (tx) => {
-				await tx.addPerson({ name: "Ann" });
-				throw new Error("stop");
-			}),
-		).rejects.toThrow("stop");
-
-		expect(await store.persons()).toEqual([]);
-		expect(writes).toEqual([]);
-	});
-
-	it("commits a transaction once it settles, rolls a failed one back, and tells no listener", async () => {
-		await store.transaction(async (tx) => {
 			await tx.addPerson({ name: "Ann" });
 			await Promise.resolve();
 			await expect(store.write(async () => undefined)).rejects.toThrow("A write of the project store is in progress");
 		});
 
 		await expect(
-			store.transaction(async (tx) => {
+			store.write(async (tx) => {
 				await tx.addPerson({ name: "Bob" });
 				await Promise.resolve();
 				throw new Error("stop");
@@ -116,14 +37,12 @@ describe("project store", () => {
 		).rejects.toThrow("stop");
 
 		expect(await store.persons()).toEqual([{ id: 1, name: "Ann" }]);
-		expect(writes).toEqual([]);
 	});
 
 	it("fails a write inside a write at once", async () => {
 		await expect(store.write(() => store.write(async () => undefined))).rejects.toThrow(
 			"A write of the project store is in progress",
 		);
-		expect(writes).toEqual([]);
 	});
 
 	it("fails a read through the store inside a write at once", async () => {
@@ -138,10 +57,9 @@ describe("project store", () => {
 
 		expect([ann.id, bob.id]).toEqual([1, 2]);
 		expect(await store.persons()).toEqual([ann, bob]);
-		expect(writes).toEqual([[{ table: "person", id: 1 }], [{ table: "person", id: 2 }]]);
 	});
 
-	it("tells the parleys and the items that a write changes, and an edge as a change of its item", async () => {
+	it("writes the parleys, the items and the edges of an item", async () => {
 		const parley = await store.write((tx) =>
 			tx.addParley({ slug: "place", title: "T", goal: "G", evidence: ["e"], status: "open", at: 1, by: "a" }),
 		);
@@ -154,14 +72,6 @@ describe("project store", () => {
 			await tx.putParley({ ...parley, status: "contract", design_sense: "D", at: 3 });
 		});
 
-		expect(writes).toEqual([
-			[{ table: "parley", id: parley.id }],
-			[{ table: "item", id: item.id }],
-			[
-				{ table: "item", id: item.id },
-				{ table: "parley", id: parley.id },
-			],
-		]);
 		expect((await store.item(item.id)).edges).toEqual([edge]);
 		expect(await store.parleyBySlug("place")).toMatchObject({ id: parley.id, status: "contract" });
 		await expect(store.parley(9)).rejects.toThrow("Unknown parley: 9");
@@ -194,28 +104,5 @@ describe("project store", () => {
 
 		await store.write((tx) => tx.loadItems([], 5));
 		expect((await store.write((tx) => tx.addItem({ title: "Next", state: "open", at: 1, by: "a" }))).id).toBe(6);
-	});
-
-	it("tells the writes of a writeAcross only once it settles, also when it fails", async () => {
-		const outer = Promise.withResolvers<void>();
-
-		const across = store.writeAcross(async () => {
-			await store.write((tx) => tx.addPerson({ name: "Ann" }));
-			await outer.promise;
-		});
-
-		await expect.poll(() => store.persons()).toHaveLength(1);
-		expect(writes).toEqual([]);
-		outer.resolve();
-		await across;
-		expect(writes).toEqual([[{ table: "person", id: 1 }]]);
-
-		await expect(
-			store.writeAcross(async () => {
-				await store.write((tx) => tx.addPerson({ name: "Bob" }));
-				throw new Error("stop");
-			}),
-		).rejects.toThrow("stop");
-		expect(writes.at(-1)).toEqual([{ table: "person", id: 2 }]);
 	});
 });
