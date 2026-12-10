@@ -1,5 +1,36 @@
 # Changelog
 
+## [0.1.0](https://github.com/Vzlentin/projects/compare/v0.0.1...v0.1.0) (2026-12-10)
+
+
+### ⚠ BREAKING CHANGES
+
+* make the projects entry protocol additive and check it with a schema diff
+* **deps:** pin harness 13faa82 and @earendil-works/* 1.8.0
+* remove the watch-project watch
+* replace the OptMem memory with a read-only search of the host log
+
+### Features
+
+* give each work item at most one repository of the project ([9284bfd](https://github.com/Vzlentin/projects/commit/9284bfd8e97ccb90a6441435fb7b22fc2dc4ddf1))
+* make the projects entry protocol additive and check it with a schema diff ([00de366](https://github.com/Vzlentin/projects/commit/00de3664bb9fb7d14b2e5aaefcdc3ff4cb217063))
+* print the view of each option of a parley ([df95035](https://github.com/Vzlentin/projects/commit/df95035b28831c76721139f226787a1379cf3db6))
+* remove the watch-project watch ([e28aa5d](https://github.com/Vzlentin/projects/commit/e28aa5d30b63425d9593824e8fdd6f785a3d59c6))
+* replace the OptMem memory with a read-only search of the host log ([68ca72f](https://github.com/Vzlentin/projects/commit/68ca72fe967e66fda6598e53e29a31126a3db097))
+* stop serving the pages of a parley when the parley ends ([fa75e70](https://github.com/Vzlentin/projects/commit/fa75e701512ac4a9cc1dc402b5cb0d5fae00ed11))
+
+
+### Bug Fixes
+
+* give a new parley an ID that no ask names ([54111e2](https://github.com/Vzlentin/projects/commit/54111e275462fee6064c0e67859f6d67d5bdbfb1))
+* give the board digest from the input hook only to the host agent ([cb22eb8](https://github.com/Vzlentin/projects/commit/cb22eb855fc025c7b81c33fa62e51690c75da69c))
+* name the projects parley commands in the parley texts ([15fa9eb](https://github.com/Vzlentin/projects/commit/15fa9eb3392dd1dbecde8f083c31ca438fa1ccdf))
+
+
+### Build System
+
+* **deps:** pin harness 13faa82 and @earendil-works/* 1.8.0 ([832fcfc](https://github.com/Vzlentin/projects/commit/832fcfc52fbc52f8f632e2107b114bd9ffd88d0e))
+
 ## 0.0.1 (2026-11-30)
 
 
