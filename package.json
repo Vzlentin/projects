@@ -1,6 +1,6 @@
 {
 	"name": "@vzlentin/projects",
-	"version": "0.0.1",
+	"version": "0.1.0",
 	"description": "The project store of the harness stack: projects, work items, parleys and contracts",
 	"license": "MIT",
 	"repository": {
