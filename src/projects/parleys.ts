@@ -247,8 +247,9 @@ const DROPPED_OPEN = "None: the parley was dropped while open.";
  * parley that is open at the first read, the open asks drop in one commit of `harness`, with no write of `store` in it.
  * Then, for each parley, one commit of `harness` that writes no ask reads the asks, fails with
  * `Parley <slug> has open ask <n>: end it again` when an ask of the parley is open, and in one write of `store` reads
- * the parley again and ends it from that status. A parley that was open at the first read and is no longer open fails
- * with `Parley <slug> is <status>: it is no longer open`, such as when its read-back made it a contract between the two.
+ * the parley again and ends it. A parley that no longer has the status of the first read fails with
+ * `Parley <slug> is <status>: it is no longer <first status>`, such as an open parley that its read-back made a
+ * contract between the two, or a contract that a second end ended first.
  * After a crash or a failure between the two commits, the parley stays open with its asks dropped, and a second end
  * of the parley completes it.
  */
@@ -260,15 +261,16 @@ export async function endParley(
 	context: Context,
 ): Promise<Parley> {
 	const parley = await store.parleyBySlug(slug);
-	const wasOpen = parley.status === "open";
 
-	if (wasOpen) {
+	if (parley.status === "open") {
 		if (status !== "dropped") throw new Error(`Parley ${slug} is open: it ends only as dropped`);
 		await harness.commit(async (tx) => {
 			const open = parleyAsks(await asks.inCommit(tx), parley.id).filter((ask) => ask.state === "open");
 
 			for (const ask of open) await asks.drop(tx, ask.id, by);
 		}, context);
+	} else if (parley.status !== "contract") {
+		throw new Error(`Parley ${slug} is ${parley.status}: only an open parley or a contract ends`);
 	}
 
 	return await harness.commit(async (tx) => {
@@ -279,18 +281,12 @@ export async function endParley(
 		return await store.write(async (stx) => {
 			const current = await stx.parley(parley.id);
 
-			if (wasOpen && current.status !== "open") {
-				throw new Error(`Parley ${slug} is ${current.status}: it is no longer open`);
+			if (current.status !== parley.status) {
+				throw new Error(`Parley ${slug} is ${current.status}: it is no longer ${parley.status}`);
 			}
 
 			if (current.status === "open") {
-				if (status !== "dropped") throw new Error(`Parley ${slug} is open: it ends only as dropped`);
-
 				return endContract(stx, { ...current, design_sense: current.design_sense ?? DROPPED_OPEN }, status, by);
-			}
-
-			if (current.status !== "contract") {
-				throw new Error(`Parley ${slug} is ${current.status}: only an open parley or a contract ends`);
 			}
 
 			await closedWork(stx, current.slug);

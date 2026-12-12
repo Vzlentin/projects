@@ -493,6 +493,44 @@ describe("asks and parleys", { timeout: 30_000 }, () => {
 		expect((await readParley("late-round")).asks.map((ask) => ask.state)).toEqual(["dropped", "dropped", "dropped"]);
 	});
 
+	it("refuses the second of two ends of the same contract when the first ends it after its read", async () => {
+		const { call, readBack } = await framed("twice-ended");
+		await answer([
+			{ id: call, answer: "a" },
+			{ id: readBack, answer: "ok" },
+		]);
+		await untilContract("twice-ended");
+		await unlinkContract("twice-ended");
+		await host?.close();
+		const db = await openNodeSqliteDatabase(join(statePaths(MAIN_HOST).dir, "durable.sqlite"));
+		const storage = await SqliteStorage.open(db);
+		const harness = await Harness.open(storage, { models, registry: createRegistry() }, BACKGROUND_CONTEXT);
+
+		try {
+			const store = await ProjectStore.open(db);
+			const { asks } = fixtureHandles();
+			const first = { slug: "twice-ended", status: "done", by: "pi-1" } as const;
+
+			const racing: Pick<Harness, "commit"> = {
+				commit: async (fn, context) => {
+					await endParley(harness, store, asks, first, BACKGROUND_CONTEXT);
+
+					return harness.commit(fn, context);
+				},
+			};
+
+			const second = { slug: "twice-ended", status: "dropped", by: "pi-2" } as const;
+			await expect(endParley(racing, store, asks, second, BACKGROUND_CONTEXT)).rejects.toThrow(
+				"Parley twice-ended is done: it is no longer contract",
+			);
+		} finally {
+			await harness.close(BACKGROUND_CONTEXT);
+			host = await startHost();
+		}
+
+		expect((await readParley("twice-ended")).parley).toMatchObject({ status: "done", by: "pi-1" });
+	});
+
 	it("drops at the start the open asks of a dropped parley, and only those", async () => {
 		await framed("orphan-asks");
 		const { call: kept } = await framed("orphan-kept");
