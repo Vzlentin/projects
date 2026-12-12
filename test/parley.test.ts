@@ -13,6 +13,7 @@ import {
 	type AskEvent,
 	type AskState,
 	AskList,
+	type AskRound,
 	askTransition,
 	AskWrite,
 	type EntryRequestLine,
@@ -22,7 +23,7 @@ import {
 } from "@vzlentin/harness/protocol";
 import { Value } from "typebox/value";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
-import { endParley } from "../src/projects/parleys.ts";
+import { endParley, writeRound } from "../src/projects/parleys.ts";
 import { ProjectStore } from "../src/projects/project-store.ts";
 import { ItemList } from "../src/protocol/item.ts";
 import { ParleyAsks, ParleyList } from "../src/protocol/project.ts";
@@ -444,6 +445,52 @@ describe("asks and parleys", { timeout: 30_000 }, () => {
 
 		const end = { type: "parley", action: "end", caller: "pi-1", slug: "failed-end", status: "dropped" } as const;
 		expect(Value.Parse(Parley, await send(end))).toMatchObject({ status: "dropped", design_sense: "One writer." });
+	});
+
+	it("refuses the end of an open parley when a round adds an open ask after its asks drop", async () => {
+		await framed("late-round");
+		await host?.close();
+		const db = await openNodeSqliteDatabase(join(statePaths(MAIN_HOST).dir, "durable.sqlite"));
+		const storage = await SqliteStorage.open(db);
+		const harness = await Harness.open(storage, { models, registry: createRegistry() }, BACKGROUND_CONTEXT);
+
+		try {
+			const store = await ProjectStore.open(db);
+			const { asks } = fixtureHandles();
+
+			const late: AskRound = {
+				parley: { slug: "late-round" },
+				asks: [{ title: "Late", kind: "your call", options: OPTIONS, plan: "a", view: VIEW }],
+			};
+
+			let commits = 0;
+
+			const racing: Pick<Harness, "commit"> = {
+				commit: async (fn, context) => {
+					commits += 1;
+
+					if (commits === 2) await writeRound(harness, store, asks, late, "pi-1", BACKGROUND_CONTEXT);
+
+					return harness.commit(fn, context);
+				},
+			};
+
+			const end = { slug: "late-round", status: "dropped", by: "pi-1" } as const;
+			await expect(endParley(racing, store, asks, end, BACKGROUND_CONTEXT)).rejects.toThrow(
+				"Parley late-round has open ask 3: end it again",
+			);
+		} finally {
+			await harness.close(BACKGROUND_CONTEXT);
+			host = await startHost();
+		}
+
+		const read = await readParley("late-round");
+		expect(read.parley.status).toBe("open");
+		expect(read.asks.map((ask) => ask.state)).toEqual(["dropped", "dropped", "open"]);
+
+		const end = { type: "parley", action: "end", caller: "pi-1", slug: "late-round", status: "dropped" } as const;
+		expect(Value.Parse(Parley, await send(end))).toMatchObject({ status: "dropped" });
+		expect((await readParley("late-round")).asks.map((ask) => ask.state)).toEqual(["dropped", "dropped", "dropped"]);
 	});
 
 	it("drops at the start the open asks of a dropped parley, and only those", async () => {
