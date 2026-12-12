@@ -19,15 +19,14 @@ import {
 import { type Static, Type } from "typebox";
 
 /**
- * The name of the durable extension with the tools of the store of the project: `thread`, `rule`, `parley` and `item`. A
- * client of `children.open` leaves these tools out when its `setup` adds this name to the `remove` of the extensions
- * of the child's `AgentDoc`.
+ * The name of the durable extension with the tools of the store of the project: `parley`, `item` and `repository`. The
+ * entry marks it `uninherited`, so no child gets these tools.
  */
 export const PROJECT_EXTENSION = "harness-project";
 
 /**
- * The name of the durable extension with the `memory` tool, the read-only search of the log of the host. Each child
- * inherits it.
+ * The name of the durable extension with the `memory` tool, the read-only search of the log of the host. The entry
+ * marks it `uninherited`, so no child gets this tool.
  */
 export const LOG_EXTENSION = "harness-log";
 
@@ -393,21 +392,6 @@ export function authorText(author: Author, names: PersonNames): string {
 	return name === undefined ? `person ${author}` : `${name} (${author})`;
 }
 
-function time(at: number): string {
-	return new Date(at).toISOString();
-}
-
-export function threadLine(thread: Thread, names: PersonNames): string {
-	const persons = thread.persons.map((person) => authorText(person, names)).join(", ");
-	const last = thread.last === undefined ? "no messages" : `last message ${time(thread.last)}`;
-
-	return `${thread.id} ${thread.topic} with ${persons}: ${last}`;
-}
-
-export function messageLine(message: Message, names: PersonNames): string {
-	return `${message.id} ${time(message.at)} ${authorText(message.from, names)} (${message.state}): ${message.text}`;
-}
-
 function saidLine(fact: Pick<Rule, "saidBy" | "source" | "words">, names: PersonNames): string {
 	const source = fact.source === undefined ? "" : ` in message ${fact.source}`;
 	const words = fact.words === undefined ? "" : `: "${fact.words}"`;
@@ -441,7 +425,7 @@ export function rulesSection(rules: readonly Rule[]): string | undefined {
 	);
 
 	return [
-		"A rule is what a person of the project said that each agent follows (conduct) or knows as true (domain); only the user puts a rule in effect. Propose a rule with the `rule` tool, and never write a rule into `AGENTS.md`.",
+		"A rule is what a person of the project said that each agent follows (conduct) or knows as true (domain); only the user puts a rule in effect. Propose a rule to the user, and never write a rule into `AGENTS.md`.",
 		...lines,
 	].join("\n");
 }

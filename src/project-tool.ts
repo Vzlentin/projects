@@ -1,6 +1,6 @@
 /**
- * The tools of the store of the project, `thread`, `rule`, `parley`, `item` and `repository`: their descriptions, their schemas and
- * their runners, which the host and the Pi extension register.
+ * The tools of the store of the project, `parley`, `item` and `repository`: their descriptions, their schemas and their
+ * runners, which the host and the Pi extension register.
  */
 import type { JsonValue } from "@earendil-works/chord/json";
 import type * as Durable from "@earendil-works/pi-durable";
@@ -37,10 +37,6 @@ import {
 } from "./protocol/item.ts";
 import {
 	AskWrite,
-	MESSAGE_MARKS,
-	MESSAGE_STATES,
-	Message,
-	messageLine,
 	Parley,
 	ParleyAsks,
 	ParleyList,
@@ -51,32 +47,13 @@ import {
 	PROJECT_EXTENSION,
 	personNames,
 	Rule,
-	RULE_KINDS,
-	RULE_STATES,
 	type RoundFrame,
 	type RuleFilter,
 	RuleList,
 	type RuleUserChange,
 	ruleLine,
-	ThreadList,
-	threadLine,
-	ThreadMessages,
 } from "./protocol/project.ts";
 import { type ProjectRequest, replyOf } from "./protocol/requests.ts";
-
-export const THREAD_TOOL_DESCRIPTION = `Read and write the threads of messages between the user and the persons of the project.
-- list: the threads, each as \`<id> <topic> with <persons>: <time of the last message>\`.
-- read: the thread \`thread\` and its messages, oldest first, each as \`<id> <time> <author> (<state>): <text>\`, where the state is ${oneOf(MESSAGE_STATES)}. The ID of a message is the \`source\` of a rule.
-- log: add a message that the person \`from\` wrote in the thread \`thread\`, with \`text\`, and \`at\` when you know it. It moves each earlier draft of the thread to sent, and each sent message to answered.
-- draft: add a draft of the user to the persons of the thread \`thread\`, with \`text\`. It sends nothing.
-- mark: set the state of the draft or sent message \`message\` to \`state\`: sent when the user sent it, draft when it was not sent, dropped when it will not go.
-A person prints as \`<name> (<id>)\`: its ID is the \`from\` of \`log\`, and the \`saidBy\` of a rule.`;
-
-export const RULE_TOOL_DESCRIPTION = `Keep the rules of the project. A conduct rule says how to act. A domain rule says what is true for the project. You propose a rule; only the user puts it in effect, with a decide or with his own words.
-- set: without \`id\`, add an open rule with \`name\`, \`kind\` and \`value\`; \`replaces\` names the rule that it replaces, which is retired when the user decides the new one. With \`id\`, change the fields that you give of an open rule. To change a decided rule, add a new rule that replaces it. Each set needs \`saidBy\`, the ID of the person who said it or user, and either \`source\`, the ID of the message that says it (see the \`thread\` tool), or \`words\`.
-- set with \`words\` in place of \`source\`: use it only when the user asks in the conversation to record a rule. Give his words as he wrote them, and \`saidBy\` user. The rule is decided at once, and the rule that it replaces is retired.
-- list: the rules, only those of \`kind\` when you give it.
-Each rule prints as \`<id> <name> (<kind>, <status>): <value> [said by <author> in message <source>]\` or \`[said by user: "<words>"]\`, where the status is ${oneOf(RULE_STATES)} and the author is \`user\` or \`<name> (<id>)\`. A rule of the user has no source.`;
 
 export const PARLEY_TOOL_DESCRIPTION = `Put questions to the user as asks, alone or in a parley: a group of asks with a slug, a title, a goal, a context, evidence and a design sense.
 Before you ask, read the vault on the topic. Write the view of each ask with show-me: an ask with options needs a view, with wiki links to the notes that the vault already holds. When the user answers an ask and \`VAULT\` names a folder that exists, you get the todo \`Save to the vault: <title>\`. Ask your next question first, and do the todo while the user decides: write the view and the decision into the vault, with an update of a note that exists when you can. Give the note an \`id\` in its front matter, and record that ID with \`note\` (or \`projects parley note\`): this closes the todo. When nothing is worth a note, set the todo to dropped with the \`todo\` tool, and say why in one line.
@@ -121,59 +98,6 @@ export function projectToolSchemas(typebox: Pick<typeof TypeBox, "Type">) {
 	const { Type } = typebox;
 	const id = (description: string) => Type.Optional(Type.Integer({ minimum: 1, description }));
 	const text = (description: string) => Type.Optional(Type.String({ pattern: "\\S", description }));
-
-	const provenance = {
-		saidBy: Type.Optional(
-			Type.Union([Type.Integer({ minimum: 1 }), Type.Literal("user")], {
-				description: "set: who said it: the ID of a person, or user",
-			}),
-		),
-		source: id("set: the ID of the message that says it"),
-		words: text("set: the exact words of the user that say the rule, in place of source"),
-	};
-
-	const thread = {
-		parameters: Type.Object({
-			action: Type.Union(
-				[Type.Literal("list"), Type.Literal("read"), Type.Literal("log"), Type.Literal("draft"), Type.Literal("mark")],
-				{ description: "What to do" },
-			),
-			thread: id("read, log, draft: the ID of the thread"),
-			from: id("log: the ID of the person who wrote the message"),
-			text: text("log, draft: the text of the message"),
-			at: Type.Optional(
-				Type.Integer({ minimum: 0, description: "log: when the person wrote it, in epoch milliseconds; default now" }),
-			),
-			message: id("mark: the ID of the message"),
-			state: Type.Optional(Type.Enum(MESSAGE_MARKS, { description: `mark: ${oneOf(MESSAGE_MARKS)}` })),
-		}),
-		output: Type.Union([
-			Type.Object({ action: Type.Literal("list"), value: ThreadList }),
-			Type.Object({ action: Type.Literal("read"), value: ThreadMessages }),
-			Type.Object({
-				action: Type.Union([Type.Literal("log"), Type.Literal("draft"), Type.Literal("mark")]),
-				value: Message,
-			}),
-		]),
-	};
-
-	const rule = {
-		parameters: Type.Object({
-			action: Type.Union([Type.Literal("set"), Type.Literal("list")], { description: "What to do" }),
-			id: id("set: the ID of the rule to change; without it, set adds a rule"),
-			name: text("set: the name of the rule"),
-			kind: Type.Optional(
-				Type.Enum(RULE_KINDS, { description: `set: ${oneOf(RULE_KINDS)}; list: only the rules of this kind` }),
-			),
-			value: text("set: what the rule says"),
-			...provenance,
-			replaces: id("set: on a new rule, the ID of the rule that it replaces"),
-		}),
-		output: Type.Union([
-			Type.Object({ action: Type.Literal("set"), value: Rule }),
-			Type.Object({ action: Type.Literal("list"), value: RuleList }),
-		]),
-	};
 
 	const parley = {
 		parameters: Type.Object({
@@ -310,7 +234,7 @@ export function projectToolSchemas(typebox: Pick<typeof TypeBox, "Type">) {
 		]),
 	};
 
-	return { thread, rule, parley, item, repository };
+	return { parley, item, repository };
 }
 
 type ProjectSchemas = ReturnType<typeof projectToolSchemas>;
@@ -334,15 +258,11 @@ export type ProjectTool<P extends TSchema, O extends TSchema> = {
 /** Registers one tool of the store of the project, whatever its schemas, and gives what the adapter keeps of it. */
 export type ProjectToolAdapter<R> = <P extends TSchema, O extends TSchema>(tool: ProjectTool<P, O>) => R;
 
-/**
- * The tools of the store of the project, `thread`, `rule`, `parley`, `item` and `repository`, each given to `adapt`.
- */
+/** The tools of the store of the project, `parley`, `item` and `repository`, each given to `adapt`. */
 export function projectTools<R>(typebox: Pick<typeof TypeBox, "Type">, adapt: ProjectToolAdapter<R>): R[] {
-	const { thread, rule, parley, item, repository } = projectToolSchemas(typebox);
+	const { parley, item, repository } = projectToolSchemas(typebox);
 
 	return [
-		adapt({ name: "thread", label: "Thread", description: THREAD_TOOL_DESCRIPTION, ...thread, run: runThreadTool }),
-		adapt({ name: "rule", label: "Rule", description: RULE_TOOL_DESCRIPTION, ...rule, run: runRuleTool }),
 		adapt({ name: "parley", label: "Parley", description: PARLEY_TOOL_DESCRIPTION, ...parley, run: runParleyTool }),
 		adapt({ name: "item", label: "Item", description: ITEM_TOOL_DESCRIPTION, ...item, run: runItemTool }),
 		adapt({
@@ -358,116 +278,6 @@ export function projectTools<R>(typebox: Pick<typeof TypeBox, "Type">, adapt: Pr
 /** The names of the persons of the project, by ID, from a `person list` request. */
 async function sendPersonNames(scope: ProjectScope, signal: AbortSignal): Promise<PersonNames> {
 	return personNames(replyOf(PersonList, await scope.send({ type: "person", action: "list" }, signal), "persons"));
-}
-
-async function runThreadTool(args: Static<ProjectSchemas["thread"]["parameters"]>, scope: ProjectScope) {
-	const { action } = args;
-	const signal = scope.signal ?? NO_ABORT;
-
-	switch (action) {
-		case "list": {
-			const reply = replyOf(ThreadList, await scope.send({ type: "thread", action }, signal), "list of threads");
-			const names = await sendPersonNames(scope, signal);
-
-			return {
-				text: listText(reply.threads, (thread) => threadLine(thread, names), "No threads"),
-				data: { action, value: reply },
-			};
-		}
-
-		case "read": {
-			const id = required(args.thread, "thread", action);
-			const reply = replyOf(ThreadMessages, await scope.send({ type: "thread", action, id }, signal), "messages");
-			const names = await sendPersonNames(scope, signal);
-			const messages = listText(reply.messages, (message) => messageLine(message, names), "No messages");
-
-			return { text: `${threadLine(reply.thread, names)}\n${messages}`, data: { action, value: reply } };
-		}
-
-		case "log":
-		case "draft": {
-			const thread = required(args.thread, "thread", action);
-
-			const { at, ...sender } =
-				action === "log"
-					? { from: required(args.from, "from", action), direction: "in" as const, at: args.at }
-					: { from: "user" as const, direction: "out" as const, at: undefined };
-
-			const log = {
-				type: "message",
-				action: "log",
-				caller: scope.caller,
-				thread,
-				...sender,
-				text: required(args.text, "text", action),
-			} as const;
-
-			const names = await sendPersonNames(scope, signal);
-			const message = replyOf(Message, await scope.send(at === undefined ? log : { ...log, at }, signal), "message");
-
-			return { text: `${messageLine(message, names)}\n`, data: { action, value: message } };
-		}
-
-		case "mark": {
-			const mark = {
-				type: "message",
-				action,
-				caller: scope.caller,
-				message: required(args.message, "message", action),
-				state: required(args.state, "state", action),
-			} as const;
-
-			const names = await sendPersonNames(scope, signal);
-			const message = replyOf(Message, await scope.send(mark, signal), "message");
-
-			return { text: `${messageLine(message, names)}\n`, data: { action, value: message } };
-		}
-
-		default:
-			throw new Error(`Unknown action: ${String(action)}`);
-	}
-}
-
-async function runRuleTool(args: Static<ProjectSchemas["rule"]["parameters"]>, scope: ProjectScope) {
-	const { action } = args;
-	const signal = scope.signal ?? NO_ABORT;
-
-	switch (action) {
-		case "set": {
-			const { id, ...rest } = args;
-
-			const said = { ...rest, saidBy: required(args.saidBy, "saidBy", action) };
-
-			const fields =
-				id === undefined
-					? {
-							...said,
-							name: required(args.name, "name", action),
-							kind: required(args.kind, "kind", action),
-							value: required(args.value, "value", action),
-						}
-					: { ...said, id };
-
-			const names = await sendPersonNames(scope, signal);
-
-			const rule = replyOf(
-				Rule,
-				await scope.send({ ...fields, type: "rule", action, caller: scope.caller }, signal),
-				"rule",
-			);
-
-			return { text: `${ruleLine(rule, names)}\n`, data: { action, value: rule } };
-		}
-
-		case "list": {
-			const { entries, text } = await sendRuleList(args.kind === undefined ? {} : { kind: args.kind }, scope);
-
-			return { text, data: { action, value: { rules: entries.map(({ rule }) => rule) } } };
-		}
-
-		default:
-			throw new Error(`Unknown action: ${String(action)}`);
-	}
 }
 
 /** The rules of `filter`, in ID order, each with its line, and the text of the list, or `No rules`. */

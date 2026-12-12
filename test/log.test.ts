@@ -131,7 +131,7 @@ describe("log of the host", { timeout: 30_000 }, () => {
 		expect(storeSnapshot()).toEqual(before);
 	});
 
-	it("gives the hits of the memory tool to the host agent and to a child", async () => {
+	it("gives the hits of the memory tool to the host agent, and gives no memory tool to a child", async () => {
 		const prompt = `Search ${WORD}`;
 		scripts.set(prompt, [{ name: "memory", arguments: { action: "search", query: WORD, limit: 1 } }]);
 		await agentTurn(prompt);
@@ -143,7 +143,8 @@ describe("log of the host", { timeout: 30_000 }, () => {
 
 		const child = await spawnAs("log-test", "Log child", { notify: false });
 		await answerOf(child.handle);
-		expect(requests.get("Log child")?.tools).toContain("memory");
+		expect(requests.get("Log child")?.tools).toContain("bash");
+		expect(requests.get("Log child")?.tools).not.toContain("memory");
 	});
 
 	it("refuses each sql query that is not one SELECT statement, and leaves the store as it was", async () => {

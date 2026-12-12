@@ -45,7 +45,7 @@ import {
 
 /** The first line of the section of the decided rules. */
 const RULES_HEAD =
-	"A rule is what a person of the project said that each agent follows (conduct) or knows as true (domain); only the user puts a rule in effect. Propose a rule with the `rule` tool, and never write a rule into `AGENTS.md`.";
+	"A rule is what a person of the project said that each agent follows (conduct) or knows as true (domain); only the user puts a rule in effect. Propose a rule to the user, and never write a rule into `AGENTS.md`.";
 
 /** The documents of the terms and of the parts of the vault, as an older version kept them in the store. */
 const OLD_TERMS = sessionDoc<{ terms: JsonValue[] }>("harness.terms", () => ({ terms: [] }));

@@ -12,6 +12,7 @@ import { type TSchema, Type } from "typebox";
 import { Value } from "typebox/value";
 import { logToolExtension } from "../log-tool.ts";
 import { projectToolsExtension } from "../project-tool.ts";
+import { LOG_EXTENSION, PROJECT_EXTENSION } from "../protocol/project.ts";
 import { type ProjectRequest, ProjectRequestLine, type Replies } from "../protocol/requests.ts";
 import { digestHook } from "./digest.ts";
 import { migrateTodos } from "./item-migration.ts";
@@ -82,6 +83,8 @@ export default function projects(options: EntryOptions): Entry {
 			logToolExtension(options.durable, { Type }, scope),
 			projectToolsExtension(options.durable, { Type }, scope),
 		],
+		// Only the host agent searches the log and keeps the project: a child gets neither tool, at any depth.
+		uninherited: [PROJECT_EXTENSION, LOG_EXTENSION],
 		requests,
 		input: digestHook(host),
 		answeredAsk: (event, handlerOptions) => parleyReaction(host())(event, handlerOptions),

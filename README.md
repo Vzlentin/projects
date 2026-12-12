@@ -41,7 +41,7 @@ On `main`, projects pins harness to a Git commit in `package.json`. To build the
 ## Use
 
 - `projects`: the CLI of the store, with `rule`, `item`, `repo`, `parley` and `store load`. `projects` with no command prints the usage.
-- The `thread`, `rule`, `parley`, `item` and `repository` tools, and the `memory` tool, a read-only search of the log of the host, in each Pi session.
+- The `parley`, `item` and `repository` tools, and the `memory` tool, a read-only search of the log of the host, in each Pi session. They are in the `codemode` namespace `projects`: a session reaches them with `api("projects")`.
 - The digest of the session before each turn, and the decided rules in the system prompt.
 - `/rules`: list the rules of the project, and decide, retire, edit, create or delete one.
 - `/drafts`: copy a draft of a thread to the clipboard, and mark it sent.

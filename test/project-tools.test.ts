@@ -10,8 +10,7 @@ import type { Send, SendEntry } from "@vzlentin/harness/tool";
 import { Type } from "typebox";
 import { Value } from "typebox/value";
 import { afterAll, beforeAll, describe, expect, it, onTestFinished } from "vite-plus/test";
-import { PARLEY_TOOL_DESCRIPTION, projectToolsExtension } from "../src/project-tool.ts";
-import { Message, Person, RuleList, Thread } from "../src/protocol/project.ts";
+import { PARLEY_TOOL_DESCRIPTION, projectTools, projectToolsExtension } from "../src/project-tool.ts";
 import {
 	agentTurn,
 	answerContent,
@@ -90,113 +89,12 @@ afterAll(async () => {
 });
 
 describe("the tools of the store of the project", { timeout: 30_000 }, () => {
-	it("log and read messages, and set and list rules, for a child", async () => {
-		const sam = Value.Parse(Person, await send({ type: "person", action: "add", name: "Sam" }));
-
-		const thread = Value.Parse(
-			Thread,
-			await send({ type: "thread", action: "add", topic: "Scope", persons: [sam.id] }),
-		);
-
-		const prompt = "Task:\nKeep the project";
-		const at = Date.UTC(2026, 10, 12, 13, 26);
-
-		scripts.set(prompt, [
-			{ name: "thread", arguments: { action: "log", thread: thread.id, from: sam.id, at, text: "Which types?" } },
-			{ name: "thread", arguments: { action: "draft", thread: thread.id, text: "45 and 54." } },
-			{ name: "thread", arguments: { action: "log", thread: thread.id, from: sam.id, at: at - 60_000, text: "Hi" } },
-			{ name: "thread", arguments: { action: "list" } },
-			{ name: "thread", arguments: { action: "read", thread: thread.id } },
-			{
-				name: "rule",
-				arguments: { action: "set", name: "scope", kind: "domain", value: "45 and 54.", saidBy: "user" },
-			},
-		]);
-
-		const handle = handleOf(await cli(["spawn", "--prompt", "Keep the project"]));
-		await cli(["wait", handle]);
-		const results = cellResults.get(prompt) ?? [];
-		const read = await send({ type: "thread", action: "read", id: thread.id });
-
-		if (!("messages" in read)) throw new Error("no messages");
-		const [asked, draft, hi] = read.messages.map((message) => Value.Parse(Message, message));
-
-		if (asked === undefined || hi === undefined || draft === undefined) throw new Error("missing messages");
-		expect(asked).toMatchObject({ from: sam.id, direction: "in", state: "received", at, text: "Which types?" });
-		expect(draft).toMatchObject({ from: "user", direction: "out", state: "draft", text: "45 and 54." });
-		// The host keeps the conversation of the child as the caller that logged each message.
-		expect(asked.by).toMatch(/^\d+$/);
-		expect([draft.by, hi.by]).toEqual([asked.by, asked.by]);
-		// The older message does not move the time of the last message back.
-		expect(read.thread.last).toBe(draft.at);
-		const threadText = `${thread.id} Scope with Sam (${sam.id}): last message ${new Date(draft.at).toISOString()}\n`;
-
-		const messages = [
-			`${asked.id} 2026-11-12T13:26:00.000Z Sam (${sam.id}) (received): Which types?\n`,
-			`${draft.id} ${new Date(draft.at).toISOString()} user (draft): 45 and 54.\n`,
-			`${hi.id} 2026-11-12T13:25:00.000Z Sam (${sam.id}) (received): Hi\n`,
-		];
-
-		// The list of the threads gives one line for the thread and no message text; the read gives the messages.
-		expect(results.slice(0, 5)).toEqual([...messages, threadText, threadText + messages.join("")]);
-		// The host refuses a rule with neither its source nor the words of the user.
-		expect(results[5]).toContain("Invalid rule request: source: required");
-		expect(await send({ type: "rule", action: "list" })).toEqual({ rules: [] });
-
-		const facts = "Task:\nKeep the facts";
-
-		scripts.set(facts, [
-			{
-				name: "rule",
-				arguments: {
-					action: "set",
-					name: "scope",
-					kind: "domain",
-					value: "45 and 54.",
-					saidBy: "user",
-					source: draft.id,
-				},
-			},
-			{ name: "rule", arguments: { action: "set", id: 1, status: "decided", saidBy: "user", source: draft.id } },
-			{ name: "rule", arguments: { action: "list", kind: "domain" } },
-			{
-				name: "rule",
-				arguments: {
-					action: "set",
-					name: "tone",
-					kind: "conduct",
-					value: "Short.",
-					saidBy: "user",
-					words: "Keep it short",
-				},
-			},
-		]);
-
-		const second = handleOf(await cli(["spawn", "--prompt", "Keep the facts"]));
-		await cli(["wait", second]);
-		const line = `1 scope (domain, open): 45 and 54. [said by user in message ${draft.id}]\n`;
-		// A child cannot decide a rule: the tool has no status, so its validator drops it, and the rule stays open.
-		// The words of the user put a rule in effect at once.
-		const said = '2 tone (conduct, decided): Short. [said by user: "Keep it short"]\n';
-		expect(cellResults.get(facts)).toEqual([line, line, line, said]);
-		const rules = await send({ type: "rule", action: "list" });
-
-		expect(rules).toMatchObject({
-			rules: [
-				{ id: 1, status: "open", saidBy: "user", source: draft.id },
-				{ id: 2, status: "decided", saidBy: "user", words: "Keep it short" },
-			],
-		});
-		// A decided rule makes the gate check each later call of this host.
-		await send({ type: "rule", action: "delete", caller: "user", id: 2 });
-		// The second child wrote the facts, so its conversation is their caller, not the one that logged the messages.
-		const factsBy = Value.Parse(RuleList, rules).rules[0]?.by;
-		expect(factsBy).toMatch(/^\d+$/);
-		expect(factsBy).not.toBe(asked.by);
+	it("gives exactly the parley, item and repository tools", () => {
+		expect(projectTools({ Type }, (tool) => tool.name)).toEqual(["parley", "item", "repository"]);
 	});
 
 	it("writes and reads the asks of a parley and the asks with no parley, with their text form", async () => {
-		const prompt = "Task:\nKeep the parley";
+		const prompt = "Keep the parley";
 
 		const options = [
 			{ key: "a", label: "In the store", gains: ["One writer"] },
@@ -245,8 +143,7 @@ describe("the tools of the store of the project", { timeout: 30_000 }, () => {
 			{ name: "parley", arguments: { action: "round", slug: "fix", asks: [{ ask: 1, title: "New" }] } },
 		]);
 
-		const handle = handleOf(await cli(["spawn", "--prompt", "Keep the parley"]));
-		await cli(["wait", handle]);
+		await agentTurn("Keep the parley");
 		const results = cellResults.get(prompt) ?? [];
 
 		const head = "# Where asks live\n\nThe asks live in **one** place.\n\n";
@@ -290,11 +187,10 @@ describe("the tools of the store of the project", { timeout: 30_000 }, () => {
 		});
 		await send({ type: "ask", action: "answer", caller: "user", answers: [{ slug: "shown", n: 1, answer: "ok" }] });
 		await untilContract("shown");
-		const prompt = "Task:\nRead the contract";
+		const prompt = "Read the contract";
 		scripts.set(prompt, [{ name: "parley", arguments: { action: "read", slug: "shown" } }]);
 
-		const handle = handleOf(await cli(["spawn", "--prompt", "Read the contract"]));
-		await cli(["wait", handle]);
+		await agentTurn("Read the contract");
 		const [text] = cellResults.get(prompt) ?? [];
 
 		expect(text?.trimEnd().split("\n").at(-1)).toBe("projects parley show shown");
@@ -307,7 +203,7 @@ describe("the tools of the store of the project", { timeout: 30_000 }, () => {
 	});
 
 	it("runs the flow of the parley skill from its first round to the contract", async () => {
-		const prompt = "Task:\nRun the parley flow";
+		const prompt = "Run the parley flow";
 		// With a vault, each answer adds the todo Save to the vault, and the text of the answer gives it.
 		const vault = process.env.VAULT;
 		process.env.VAULT = process.env.HOME;
@@ -367,8 +263,7 @@ describe("the tools of the store of the project", { timeout: 30_000 }, () => {
 			{ name: "parley", arguments: { action: "answer", slug: "flow", answers: [{ ask: 3, answer: "ok" }] } },
 		]);
 
-		const handle = handleOf(await cli(["spawn", "--prompt", "Run the parley flow"]));
-		await cli(["wait", handle]);
+		await agentTurn("Run the parley flow");
 		await untilContract("flow");
 		const where = "# Flow\n\n1. Where? Plan a\n\nThe store keeps it.\n\n- a · In the store\n\n";
 		const how = "2. How? Plan b (my call)\n\nFast is enough.\n\n- a · Slow\n- b · Fast · gains: Half the time\n\n";
@@ -390,16 +285,15 @@ describe("the tools of the store of the project", { timeout: 30_000 }, () => {
 		const asked = Value.Parse(AskWrite, await send({ type: "ask", action: "round", caller: "khan", asks: [ask] }));
 		const id = asked.asks[0]?.id ?? 0;
 		await send({ type: "ask", action: "answer", caller: "user", answers: [{ id, answer: "own", label: "Yes" }] });
-		const prompt = "Task:\nRead the answered ask";
+		const prompt = "Read the answered ask";
 		scripts.set(prompt, [{ name: "parley", arguments: { action: "read", ask: id } }]);
-		const handle = handleOf(await cli(["spawn", "--prompt", "Read the answered ask"]));
-		await cli(["wait", handle]);
+		await agentTurn("Read the answered ask");
 
 		expect(cellResults.get(prompt)).toEqual([`${id} · Tag it? · own · Yes\nThe tag \`v1\`\n`]);
 	});
 
 	it("prints the view of an option under its line, and an option without a view as one line", async () => {
-		const prompt = "Task:\nShow the option views";
+		const prompt = "Show the option views";
 		const after = "After a:\n\n```\nstore -> host\n```";
 
 		const options = [
@@ -415,21 +309,20 @@ describe("the tools of the store of the project", { timeout: 30_000 }, () => {
 			{ name: "parley", arguments: { action: "read", slug: "views" } },
 		]);
 
-		const handle = handleOf(await cli(["spawn", "--prompt", "Show the option views"]));
-		await cli(["wait", handle]);
+		await agentTurn("Show the option views");
 		const text = `# Views\n\n1. Where? Plan a\n\nThe asks live in files.\n\n- a · In the store · gains: One writer\n\n${after}\n\n- b · In files\n- c · In memory\n\n[views] 1a\n`;
 
 		expect(cellResults.get(prompt)).toEqual([text, text]);
 	});
 
-	it("adds, sets, lists, reads and links work items with the item tool, for a child", async () => {
+	it("adds, sets, lists, reads and links work items with the item tool", async () => {
 		const parley = { slug: "items-tool", title: "Items", goal: "Shape it." };
 		await send({ type: "ask", action: "round", caller: "khan", parley, asks: [{ title: "Which?" }] });
 		const before = await send({ type: "item", action: "list" });
 
 		if (!("items" in before)) throw new Error("no items");
 		const id = Math.max(0, ...before.items.map((item) => item.id)) + 1;
-		const prompt = "Task:\nKeep the items";
+		const prompt = "Keep the items";
 
 		scripts.set(prompt, [
 			{ name: "item", arguments: { action: "add", title: "Shape the board", text: "Columns first." } },
@@ -441,8 +334,7 @@ describe("the tools of the store of the project", { timeout: 30_000 }, () => {
 			{ name: "item", arguments: { action: "link", from: "parley:items-tool", kind: "landed", to: `item:${id}` } },
 		]);
 
-		const handle = handleOf(await cli(["spawn", "--prompt", "Keep the items"]));
-		await cli(["wait", handle]);
+		await agentTurn("Keep the items");
 
 		expect(cellResults.get(prompt)).toEqual([
 			`○ ${id} inbox Shape the board\n`,
@@ -453,7 +345,7 @@ describe("the tools of the store of the project", { timeout: 30_000 }, () => {
 			`? ${id} dropped Shape the item board\n`,
 			expect.stringContaining(`An edge landed cannot go from parley:items-tool to item:${id}`),
 		]);
-		// The host keeps the conversation of the child as the caller of each write.
+		// The host keeps the conversation of the host agent as the caller of each write.
 		expect(await send({ type: "item", action: "read", id })).toMatchObject({
 			state: "dropped",
 			edges: [{ from: "parley:items-tool", kind: "shapes", by: expect.stringMatching(/^\d+$/) }],
@@ -461,39 +353,40 @@ describe("the tools of the store of the project", { timeout: 30_000 }, () => {
 		});
 	});
 
-	it("gives the tools to the project agent and to a child at the depth limit", async () => {
+	it("gives the tools to the host agent only, and no project tool or memory to a child at any depth", async () => {
 		await agentTurn("Agent project tools");
-		expect(requests.get("Agent project tools")?.tools).toEqual(
-			expect.arrayContaining(["thread", "rule", "parley", "item"]),
-		);
-		expect(requests.get("Agent project tools")?.tools).not.toEqual(expect.arrayContaining(["term"]));
-		expect(requests.get("Agent project tools")?.tools).not.toEqual(expect.arrayContaining(["part"]));
+		const agentTools = requests.get("Agent project tools")?.tools;
+		expect(agentTools).toEqual(expect.arrayContaining(["parley", "item", "repository", "memory"]));
+		expect(agentTools).not.toContain("thread");
+		expect(agentTools).not.toContain("rule");
+		const childTools = ["parley", "item", "repository", "memory"];
+
+		const child = handleOf(await cli(["spawn", "--prompt", "Child tools"]));
+		await cli(["wait", child]);
+		const tools = requests.get("Task:\nChild tools")?.tools ?? [];
+		expect(tools).toContain("bash");
+		expect(childTools.filter((name) => tools.includes(name))).toEqual([]);
 		await setSettings({ agentDepthLimit: 1 });
 
 		try {
-			scripts.set("Task:\nLeaf threads", [{ name: "thread", arguments: { action: "list" } }]);
-			const handle = handleOf(await cli(["spawn", "--prompt", "Leaf threads"]));
-
-			expect((await cli(["wait", handle])).stdout).toMatch(/Scope with Sam \(\d+\)/);
-			expect(requests.get("Task:\nLeaf threads")?.tools).toEqual(
-				expect.arrayContaining(["thread", "rule", "parley", "item"]),
-			);
-			expect(requests.get("Task:\nLeaf threads")?.tools).not.toEqual(expect.arrayContaining(["term"]));
-			expect(requests.get("Task:\nLeaf threads")?.tools).not.toEqual(expect.arrayContaining(["part"]));
+			const leaf = handleOf(await cli(["spawn", "--prompt", "Leaf tools"]));
+			await cli(["wait", leaf]);
+			const leafTools = requests.get("Task:\nLeaf tools")?.tools ?? [];
+			expect(leafTools).toContain("bash");
+			expect(childTools.filter((name) => leafTools.includes(name))).toEqual([]);
 		} finally {
 			await setSettings();
 		}
 	});
 
-	it("does not run again a call that a restart interrupts, so a message is logged once", async () => {
+	it("does not run again a call that a restart interrupts, so an ask is written once", async () => {
 		reports.length = 0;
-		const ana = Value.Parse(Person, await send({ type: "person", action: "add", name: "Ana" }));
-		const thread = Value.Parse(Thread, await send({ type: "thread", action: "add", topic: "Once", persons: [ana.id] }));
-		const prompt = "Durable thread";
+		const prompt = "Durable parley";
+		const round = { action: "round", slug: "once", title: "Once", goal: "Ask once.", asks: [{ title: "Only once" }] };
 
 		scripts.set(prompt, [
-			{ name: "thread", arguments: { action: "log", thread: thread.id, from: ana.id, text: "Only once" } },
-			{ name: "thread", arguments: { action: "list" } },
+			{ name: "parley", arguments: round },
+			{ name: "parley", arguments: { action: "read", slug: "once" } },
 		]);
 
 		const store = join(root, "durable-tools.sqlite");
@@ -507,7 +400,7 @@ describe("the tools of the store of the project", { timeout: 30_000 }, () => {
 
 			const caller = `durable-project:${conversation.id}`;
 
-			const input = { type: "input", content: prompt, requestId: "durable-thread" } as const;
+			const input = { type: "input", content: prompt, requestId: "durable-parley" } as const;
 			await conversation.submit(input, context);
 			await reached.promise;
 			await harness.close(context);
@@ -516,11 +409,11 @@ describe("the tools of the store of the project", { timeout: 30_000 }, () => {
 			const settled = await (await (await harness.root(context)).submit(input, context)).wait(context);
 
 			expect(await answerContent(harness, settled)).toEqual([
-				{ type: "text", text: expect.stringContaining(`Once with Ana (${ana.id}): last message`) },
+				{ type: "text", text: expect.stringContaining("1. Only once?") },
 			]);
-			expect(cellResults.get(prompt)?.[0]).toContain("Tool thread was interrupted and may have partially run");
-			expect(await send({ type: "thread", action: "read", id: thread.id })).toMatchObject({
-				messages: [{ text: "Only once", by: caller }],
+			expect(cellResults.get(prompt)?.[0]).toContain("Tool parley was interrupted and may have partially run");
+			expect(await send({ type: "parley", action: "read", slug: "once" })).toMatchObject({
+				asks: [{ title: "Only once", asker: caller }],
 			});
 			expect(reports).toEqual([]);
 		} finally {

@@ -1,10 +1,17 @@
 /**
- * The `thread`, `rule`, `parley` and `item` tools of a Pi session, on the store of the project of the session's host, the
- * digest of the session before each turn, and the section of the decided rules in the system prompt of each turn.
+ * The `parley`, `item` and `repository` tools of a Pi session, in the `projects` namespace of `codemode`, on the store of
+ * the project of the session's host, the digest of the session before each turn, and the section of the decided rules
+ * in the system prompt of each turn.
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import type { Projects } from "./index.ts";
+
+/** The `codemode` namespace of the tools of the projects package: a session reaches them with `api("projects")`. */
+export const PROJECTS_NAMESPACE = {
+	name: "projects",
+	description: "Project parleys, work items, repositories, and host-log search",
+};
 
 /**
  * Registers the tools of the store of the project, whose caller is the session ID. Before each turn, the session gets
@@ -13,7 +20,7 @@ import type { Projects } from "./index.ts";
  * the system prompt section `RULES_SECTION`.
  */
 export function registerProject(
-	pi: ExtensionAPI,
+	pi: Pick<ExtensionAPI, "registerTool" | "on">,
 	projects: Pick<Projects, "client" | "projectProtocol" | "projectTool" | "protocol" | "requests" | "tool">,
 ): void {
 	const { client, projectProtocol, projectTool, protocol, requests, tool } = projects;
@@ -25,6 +32,8 @@ export function registerProject(
 			description: project.description,
 			parameters: project.parameters,
 			outputSchema: project.output,
+			exposure: "codemode",
+			namespace: PROJECTS_NAMESPACE,
 			// Each call has its own connection, so calls at the same time can reach the host out of order.
 			executionMode: "sequential",
 			async execute(_toolCallId, args, signal, _onUpdate, ctx) {

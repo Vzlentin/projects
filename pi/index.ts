@@ -1,7 +1,7 @@
 /**
- * The `thread`, `rule`, `parley` and `item` tools of the store of the project, the digest and the rules section, the
+ * The `parley`, `item` and `repository` tools of the store of the project, the digest and the rules section, the
  * `memory` tool, which searches the log of the host, `/rules`, and `/drafts`, which copies a draft of a thread and
- * marks it sent.
+ * marks it sent. The tools are in the `projects` namespace of `codemode`, not declared to the model.
  * They use the modules of `@vzlentin/projects`, the dependency of this package, from its built `dist/`, and the harness
  * of that package, whose client starts the host of that install. The `.bin` folder that holds its `projects` command
  * goes last on `PATH`.
