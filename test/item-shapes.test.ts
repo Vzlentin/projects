@@ -203,17 +203,18 @@ describe("the shapes edge of a round and of a contract", { timeout: 30_000 }, ()
 	});
 
 	it("adds no item when the contract is refused", async () => {
-		const written = await round("pi-1", { slug: "contract-refused", title: "No sense", goal: "Fail." }, [
+		const written = await round("pi-1", { slug: "contract-refused", title: "Open ask", goal: "Fail." }, [
+			{ title: "Who writes" },
 			{ title: "These are the terms" },
 		]);
 
-		const readBack = written.parleys[0]?.asks[0]?.id;
+		const readBack = written.parleys[0]?.asks[1]?.id;
 
 		if (readBack === undefined) throw new Error("no read-back");
 		const last = (await items()).at(-1)?.id ?? 0;
 
 		await expect(answer([{ id: readBack, answer: "ok" }])).rejects.toThrow(
-			"Parley contract-refused cannot be a contract: design_sense is not set",
+			"Parley contract-refused cannot be a contract: ask 1 is open",
 		);
 		expect((await add("After the refusal")).id).toBe(last + 1);
 	});

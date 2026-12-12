@@ -11,7 +11,10 @@
  *
  * - `writeRound`: the parley and its edge stay, and the replaced questions and the new asks are lost. The open parley
  *   has fewer asks, and a new round to the same slug completes it. No ask names a missing parley.
- * - `endParley` of an open parley: the parley is `dropped`, and its open asks stay open.
+ * - `endParley` of an open parley does not write the parley in the callback: the asks drop in their own commit, and
+ *   the parley is `dropped` in a write after that commit. After a crash between the two, the parley stays open with its
+ *   asks dropped, and a second end completes it. No `dropped` parley has an open ask, and `dropOrphanAsks` restores
+ *   that invariant at the start of the host.
  * - `endParley` of a contract writes no ask, and `parleyReaction` commits no ask: a crash loses nothing of the asks.
  *   The event of an answered read-back stays in `harness.ask-events` until its handler resolves, and the handler does
  *   nothing for a parley that is not open.
@@ -125,7 +128,7 @@ async function roundIn(
  * parley of the answered asks, with all of its asks, and the answered asks with no parley. Each answer names its ask by
  * ID, or by its number in a parley, which must be open. The answer `ok` to the read-back of a parley, an ask of the
  * parley with no options, needs a parley that can be a contract once every answer is written: each other ask of the
- * parley is answered or dropped, and its `design_sense` is set. The parley stays open: its event makes the contract.
+ * parley is answered or dropped. The parley stays open: its event makes the contract.
  * The answers go to their askers in one delivery for each asker and parley, with the text of the parley, and one for
  * each answered ask with no parley. `root` is the project agent.
  */
@@ -239,10 +242,12 @@ const DROPPED_OPEN = "None: the parley was dropped while open.";
 /**
  * Ends the parley `slug` with the status `status` for the caller `by`, and gives the parley. A contract ends as done or
  * dropped, and a contract that shapes an open item fails: the close of its last item ends it. An open parley ends only
- * as dropped: its open asks are dropped, and it keeps its design sense, or gets `DROPPED_OPEN` when it has none. The end
- * is one commit of `harness`: the asks drop first, and the parley goes to `store` last. The store write commits before
- * the asks: after a crash between the two, an open parley is `dropped` and its open asks stay open. The end of a
- * contract writes no ask.
+ * as dropped: its open asks are dropped, and it keeps its design sense, or gets `DROPPED_OPEN` when it has none. The
+ * open asks drop in one commit of `harness`, with no write of `store` in it. After that commit, one write of `store`
+ * reads the parley again and makes it `dropped`, and fails with `Parley <slug> is <status>: it is no longer open` when
+ * the parley is no longer open, such as when its read-back made it a contract between the two. After a crash or a failure
+ * between the two, the parley stays open with its asks dropped, and a second end of the parley completes it. The end of
+ * a contract writes no ask: it is one write of `store` in the callback of a commit of `harness`.
  */
 export async function endParley(
 	harness: Pick<Harness, "commit">,
@@ -251,29 +256,62 @@ export async function endParley(
 	{ slug, status, by }: { readonly slug: string; readonly status: ParleyEnd; readonly by: string },
 	context: Context,
 ): Promise<Parley> {
-	return harness.commit(async (tx) => {
-		const parley = await store.parleyBySlug(slug);
+	const parley = await store.parleyBySlug(slug);
 
-		if (parley.status === "open") {
-			if (status !== "dropped") throw new Error(`Parley ${slug} is open: it ends only as dropped`);
+	if (parley.status === "open") {
+		if (status !== "dropped") throw new Error(`Parley ${slug} is open: it ends only as dropped`);
+		await harness.commit(async (tx) => {
 			const open = parleyAsks(await asks.inCommit(tx), parley.id).filter((ask) => ask.state === "open");
 
 			for (const ask of open) await asks.drop(tx, ask.id, by);
-
-			const sense = parley.design_sense ?? DROPPED_OPEN;
-
-			return await store.write(async (stx) => endContract(stx, { ...parley, design_sense: sense }, status, by));
-		}
-
-		if (parley.status !== "contract") {
-			throw new Error(`Parley ${slug} is ${parley.status}: only an open parley or a contract ends`);
-		}
+		}, context);
 
 		return await store.write(async (stx) => {
-			await closedWork(stx, parley.slug);
+			const current = await stx.parley(parley.id);
 
-			return endContract(stx, parley, status, by);
+			if (current.status !== "open") throw new Error(`Parley ${slug} is ${current.status}: it is no longer open`);
+
+			return endContract(stx, { ...current, design_sense: current.design_sense ?? DROPPED_OPEN }, status, by);
 		});
+	}
+
+	if (parley.status !== "contract") {
+		throw new Error(`Parley ${slug} is ${parley.status}: only an open parley or a contract ends`);
+	}
+
+	return await harness.commit(
+		async () =>
+			await store.write(async (stx) => {
+				await closedWork(stx, parley.slug);
+
+				return endContract(stx, parley, status, by);
+			}),
+		context,
+	);
+}
+
+/** The caller of the asks that the host drops at its start. */
+const HOST_CALLER = "host";
+
+/**
+ * Drops each open ask of a `dropped` parley of `store`, with the caller `"host"`, in one commit of `harness`, so that no
+ * `dropped` parley keeps an open ask. With no such ask, it commits nothing. The commit reads the asks again, and drops only those that are still open.
+ */
+export async function dropOrphanAsks(
+	harness: Harness,
+	store: Pick<ProjectStore, "parleys">,
+	asks: EntryAsks,
+): Promise<void> {
+	const dropped = new Set(
+		(await store.parleys()).filter((parley) => parley.status === "dropped").map((parley) => parley.id),
+	);
+
+	const orphan = (ask: Ask) => ask.state === "open" && ask.parley !== undefined && dropped.has(ask.parley.id);
+
+	if (!(await asks.open(harness, context)).asks.some(orphan)) return;
+
+	await harness.commit(async (tx) => {
+		for (const ask of (await asks.inCommit(tx)).filter(orphan)) await asks.drop(tx, ask.id, HOST_CALLER);
 	}, context);
 }
 
@@ -355,9 +393,12 @@ export function parleyReaction({ harness, store, asks: askStore, warn }: ParleyR
 	};
 }
 
+/** The design sense of a contract whose parley has none. */
+const DEFAULT_DESIGN_SENSE = "See AGENTS.md Design sense.";
+
 /**
  * The parley `parley` as a contract with the asks `asks`, at the time `at` for the caller `by`, or why it cannot be one:
- * its `design_sense` is not set, or one of its asks is open.
+ * one of its asks is open. A parley with no `design_sense` gets `DEFAULT_DESIGN_SENSE`.
  */
 function signContract(
 	parley: Parley,
@@ -365,14 +406,14 @@ function signContract(
 	by: string,
 	at: number,
 ): { contract: Parley } | { refusal: string } {
-	if (parley.design_sense === undefined)
-		return { refusal: `Parley ${parley.slug} cannot be a contract: design_sense is not set` };
 	const open = asks.find((ask) => ask.parley?.id === parley.id && ask.state === "open");
 
 	if (open?.parley !== undefined)
 		return { refusal: `Parley ${parley.slug} cannot be a contract: ask ${open.parley.n} is open` };
 
-	return { contract: { ...parley, status: "contract", design_sense: parley.design_sense, at, by } };
+	return {
+		contract: { ...parley, status: "contract", design_sense: parley.design_sense ?? DEFAULT_DESIGN_SENSE, at, by },
+	};
 }
 
 /**

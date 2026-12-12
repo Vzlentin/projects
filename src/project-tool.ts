@@ -121,7 +121,9 @@ export function projectToolSchemas(typebox: Pick<typeof TypeBox, "Type">) {
 				Type.Array(Type.String({ pattern: "\\S" }), { description: "round: the evidence of the parley" }),
 			),
 			context: text("round: the context of the parley, in Markdown, which its text shows above its asks"),
-			design_sense: text("round: the design sense of the parley, which its contract needs"),
+			design_sense: text(
+				"round: the design sense of the parley; a contract with none gets `See AGENTS.md Design sense.`",
+			),
 			item: id("round: the ID of the work item that the parley shapes"),
 			asks: Type.Optional(
 				Type.Array(

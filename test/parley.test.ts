@@ -1,5 +1,13 @@
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { createRegistry, Harness } from "@earendil-works/pi-durable";
+import { SqliteStorage } from "@earendil-works/pi-durable/storage/sqlite";
+import { openNodeSqliteDatabase } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { request } from "@vzlentin/harness/client";
+import { setEntry } from "@vzlentin/harness/entries";
 import type { Host } from "@vzlentin/harness/host";
+import { MAIN_HOST } from "@vzlentin/harness/hosts";
 import {
 	Ask,
 	type AskEvent,
@@ -10,17 +18,24 @@ import {
 	type EntryRequestLine,
 	Parley,
 	type Request,
+	statePaths,
 } from "@vzlentin/harness/protocol";
 import { Value } from "typebox/value";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
+import { endParley } from "../src/projects/parleys.ts";
+import { ProjectStore } from "../src/projects/project-store.ts";
 import { ItemList } from "../src/protocol/item.ts";
 import { ParleyAsks, ParleyList } from "../src/protocol/project.ts";
 import type { ProjectRequest } from "../src/protocol/requests.ts";
+import { fixtureHandles } from "./fixtures/projects.ts";
 import {
 	answer,
 	framed,
+	models,
 	OPTIONS,
+	PROJECTS_FIXTURE,
 	pageStatus,
+	readStores,
 	round,
 	send,
 	sendLine,
@@ -73,6 +88,8 @@ async function stored(): Promise<{ parleys: ParleyList; open: AskList }> {
 
 beforeAll(async () => {
 	await setUp();
+	// The tests of a failed end drop the asks through the handles of the fixture entry.
+	setEntry("projects", PROJECTS_FIXTURE);
 	host = await startHost();
 });
 
@@ -387,6 +404,84 @@ describe("asks and parleys", { timeout: 30_000 }, () => {
 		expect((await readParley("dropped-sense")).asks.map((ask) => ask.state)).toEqual(["dropped", "dropped"]);
 	});
 
+	it("drops the asks of an open parley before the parley: a failed write keeps it open, and a second end drops it", async () => {
+		const { call, readBack } = await framed("failed-end");
+		await host?.close();
+		const db = await openNodeSqliteDatabase(join(statePaths(MAIN_HOST).dir, "durable.sqlite"));
+		const storage = await SqliteStorage.open(db);
+		const harness = await Harness.open(storage, { models, registry: createRegistry() }, BACKGROUND_CONTEXT);
+		let stores;
+
+		try {
+			const store = await ProjectStore.open(db);
+
+			const failing = {
+				parleyBySlug: (slug: string) => store.parleyBySlug(slug),
+				write: async () => {
+					throw new Error("Write failed");
+				},
+			};
+
+			const end = { slug: "failed-end", status: "dropped", by: "pi-1" } as const;
+			await expect(endParley(harness, failing, fixtureHandles().asks, end, BACKGROUND_CONTEXT)).rejects.toThrow(
+				"Write failed",
+			);
+		} finally {
+			await harness.close(BACKGROUND_CONTEXT);
+			stores = await readStores(MAIN_HOST);
+			host = await startHost();
+		}
+
+		const parley = stores.parleys.find((found) => found.slug === "failed-end");
+		expect(parley?.status).toBe("open");
+		const asks = stores.asks.filter((ask) => ask.parley?.id === parley?.id);
+		expect(asks.map((ask) => [ask.id, ask.state])).toEqual([
+			[call, "dropped"],
+			[readBack, "dropped"],
+		]);
+		const ended = new Set(stores.parleys.filter((found) => found.status !== "open").map((found) => found.id));
+		expect(stores.asks.filter((ask) => ask.state === "open" && ended.has(ask.parley?.id ?? 0))).toEqual([]);
+
+		const end = { type: "parley", action: "end", caller: "pi-1", slug: "failed-end", status: "dropped" } as const;
+		expect(Value.Parse(Parley, await send(end))).toMatchObject({ status: "dropped", design_sense: "One writer." });
+	});
+
+	it("drops at the start the open asks of a dropped parley, and only those", async () => {
+		await framed("orphan-asks");
+		const { call: kept } = await framed("orphan-kept");
+		await host?.close();
+		const db = new DatabaseSync(join(statePaths(MAIN_HOST).dir, "durable.sqlite"));
+
+		try {
+			db.exec("UPDATE project_parley SET status = 'dropped', design_sense = 'x' WHERE slug = 'orphan-asks'");
+		} finally {
+			db.close();
+			host = await startHost();
+		}
+
+		const orphans = await readParley("orphan-asks");
+		expect(orphans.parley.status).toBe("dropped");
+		expect(orphans.asks.map((ask) => [ask.state, ask.by])).toEqual([
+			["dropped", "host"],
+			["dropped", "host"],
+		]);
+		const open = (await readParley("orphan-kept")).asks;
+		expect(open.map((ask) => ask.state)).toEqual(["open", "open"]);
+
+		await host?.close();
+		host = await startHost();
+		expect((await readParley("orphan-asks")).asks).toEqual(orphans.asks);
+		expect((await readParley("orphan-kept")).asks.find((ask) => ask.id === kept)).toEqual(open[0]);
+	});
+
+	it("signs the read-back ok of a parley with no design sense with the default design sense", async () => {
+		const written = await round("pi-1", { slug: "no-sense", title: "T", goal: "G." }, [{ title: "Terms" }]);
+		await answer([{ id: written.parleys[0]?.asks[0]?.id ?? 0, answer: "ok" }]);
+
+		const contract = await untilContract("no-sense");
+		expect(contract.parley.design_sense).toBe("See AGENTS.md Design sense.");
+	});
+
 	it("unserves only the page of the parley that ends, and refuses a new serve of it", async () => {
 		for (const slug of ["page-dropped", "page-kept"]) {
 			await round("pi-1", { slug, title: "Which page", goal: "Show the page." }, [{ title: "Which page" }]);
@@ -503,8 +598,6 @@ describe("asks and parleys", { timeout: 30_000 }, () => {
 		const plain = (await round("khan", undefined, [{ title: "Why?" }])).asks[0]?.id ?? 0;
 		const dropped = Value.Parse(AskWrite, await send({ type: "ask", action: "drop", caller: "khan", id: plain }));
 		expect(dropped).toMatchObject({ parleys: [], asks: [{ id: plain, state: "dropped", by: "khan" }] });
-		const sense = await round("pi-1", { slug: "no-sense-yet", title: "T", goal: "G." }, [{ title: "Terms" }]);
-		const senseless = sense.parleys[0]?.asks[0]?.id ?? 0;
 		const contract = await framed("signed");
 		await answer([
 			{ id: contract.call, answer: "a" },
@@ -585,15 +678,6 @@ describe("asks and parleys", { timeout: 30_000 }, () => {
 					],
 				},
 				`Parley checked cannot be a contract: ask 1 is open`,
-			],
-			[
-				{
-					type: "ask",
-					action: "answer",
-					caller: "user",
-					answers: [{ id: senseless, answer: "ok" }],
-				},
-				"Parley no-sense-yet cannot be a contract: design_sense is not set",
 			],
 			[
 				{ type: "ask", action: "answer", caller: "user", answers: [{ id: contract.call, answer: "b" }] },

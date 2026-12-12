@@ -4,7 +4,8 @@
  * requests with their parleys, the checks of the labels `parley:<slug>` and `item:<id>`, the digest before each input
  * of the host agent, the contracts of the answered read-backs, and the items that the reports of their workers close.
  * At the open of the host, it opens the project store on the handle of `durable.sqlite` that the host gives, moves an
- * old store to items and labels, and stops the workers of the work that ended.
+ * old store to items and labels, drops the open asks of the dropped parleys, and stops the workers of the work that
+ * ended.
  */
 import { copyJson, type JsonValue } from "@earendil-works/chord/json";
 import type { Entry, EntryLine, EntryOpen, EntryOptions, EntryRequest } from "@vzlentin/harness/entry-api";
@@ -18,7 +19,7 @@ import { digestHook } from "./digest.ts";
 import { migrateTodos } from "./item-migration.ts";
 import { itemReports } from "./item-reports.ts";
 import { migrateLabels } from "./label-migration.ts";
-import { parleyReaction } from "./parleys.ts";
+import { dropOrphanAsks, parleyReaction } from "./parleys.ts";
 import { ProjectStore } from "./project-store.ts";
 import { handleProject, projectAsk, type ProjectsHost } from "./requests.ts";
 import { rulesExtension } from "./rules-section.ts";
@@ -94,12 +95,13 @@ export default function projects(options: EntryOptions): Entry {
 		ask: (request, { author }) => projectAsk(request, host(), author),
 		// The project store opens first, on the handle of the host, which the host closes. The first start then moves the
 		// todos of the project to items, and the items that the children of an old store served to their labels, before
-		// any reader of the items or the labels. A worker of work that ended, such as one that a message resumed, stops at
-		// each start.
+		// any reader of the items or the labels. The open asks of a dropped parley drop. A worker of work that ended, such as
+		// one that a message resumed, stops at each start.
 		open: async (entry) => {
 			const store = await ProjectStore.open(entry.db);
 			await migrateTodos(entry.harness, store, options.todos, entry.root.id);
 			await migrateLabels(entry.harness, store, options.labelChild);
+			await dropOrphanAsks(entry.harness, store, options.asks);
 			opened = { harness: entry.harness, root: entry.root, storage: entry.storage, store };
 
 			await stopEndedWork(host());
