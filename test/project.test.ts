@@ -688,7 +688,7 @@ describe("the store of the project", { timeout: 30_000 }, () => {
 		}
 	});
 
-	it("counts a change of the store as activity for the idle exit, and a list or a read not", async () => {
+	it("counts a change of the store as activity for the idle exit, and a list, a read or a parley show not", async () => {
 		const dir = await mkdtemp(join(root, "idle-"));
 		expect((await cli(["create", "idle-store", "--cwd", dir])).code).toBe(0);
 		const idle = await runHost({ host: "idle-store", cwd: dir, models, idleExitMs: 300 });
@@ -715,8 +715,20 @@ describe("the store of the project", { timeout: 30_000 }, () => {
 				await send({ type: "item", action: "add", caller: "cli", title: "Poll the items" }, "idle-store"),
 			);
 
+			await send(
+				{
+					type: "ask",
+					action: "round",
+					caller: "pi-1",
+					parley: { slug: "polled", title: "Poll the parley", goal: "Poll it.", design_sense: "One writer." },
+					asks: [{ title: "These are the terms" }],
+				},
+				"idle-store",
+			);
+
 			const polling = (async () => {
 				while (!closed) {
+					await send({ type: "parley", action: "show", slug: "polled" }, "idle-store").catch(() => undefined);
 					await send({ type: "rule", action: "list" }, "idle-store").catch(() => undefined);
 					await send({ type: "thread", action: "read", id: thread.id }, "idle-store").catch(() => undefined);
 					await send({ type: "item", action: "list" }, "idle-store").catch(() => undefined);

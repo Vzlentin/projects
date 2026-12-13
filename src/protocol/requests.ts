@@ -25,6 +25,7 @@ import {
 	type Parley,
 	type ParleyAsks,
 	type ParleyList,
+	type ParleyShow,
 	type Person,
 	PersonAdd,
 	type PersonList,
@@ -183,6 +184,8 @@ export const ProjectRequestLine = Type.Union([
 	}),
 	/** Replies with the parley `slug` and its asks, in the order of their numbers. */
 	Type.Object({ type: Type.Literal("parley"), action: Type.Literal("read"), slug: Slug }),
+	/** Replies with the parley `slug` and its text as Markdown, the text of `projects parley show`. */
+	Type.Object({ type: Type.Literal("parley"), action: Type.Literal("show"), slug: Slug }),
 	/** Replies with the parleys, in ID order. */
 	Type.Object({ type: Type.Literal("parley"), action: Type.Literal("list") }),
 	/** Adds an open item with the next ID of the counter and no edge, and replies with it. */
@@ -252,8 +255,8 @@ export type Replies = {
 	readonly log: LogReply;
 	/** The rule of `set`, `decide`, `retire`, `delete`, `edit` and `create`, or the rules of `list`. */
 	readonly rule: Rule | RuleList;
-	/** The parley and its asks of `take` and `read`, the parley of `end`, or the parleys of `list`. */
-	readonly parley: ParleyAsks | Parley | ParleyList;
+	/** The parley and its asks of `take` and `read`, the parley of `end`, the parley and its text of `show`, or the parleys of `list`. */
+	readonly parley: ParleyAsks | Parley | ParleyShow | ParleyList;
 	/** The item of `add`, `set`, `read` and `unlink`, the items of `list`, each with its stage, or the edge of `link`. */
 	readonly item: StagedItem | ItemList | Edge;
 	/** The repository of `add`, or the repositories of `list`. */

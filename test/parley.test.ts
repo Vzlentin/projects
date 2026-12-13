@@ -776,6 +776,7 @@ describe("asks and parleys", { timeout: 30_000 }, () => {
 			[{ type: "ask", action: "drop", caller: "khan", id: 999 }, "Unknown ask: 999"],
 			[{ type: "parley", action: "take", caller: "pi-2", slug: "ghost" }, "Unknown parley: ghost"],
 			[{ type: "parley", action: "read", slug: "ghost" }, "Unknown parley: ghost"],
+			[{ type: "parley", action: "show", slug: "ghost" }, "Unknown parley: ghost"],
 			[{ type: "ask", action: "read", id: 999 }, "Unknown ask: 999"],
 			[{ type: "ask", action: "note", caller: "pi-1", id: 999, note: "n" }, "Unknown ask: 999"],
 			[

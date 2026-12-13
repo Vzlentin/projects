@@ -1,5 +1,7 @@
 import type { Host } from "@vzlentin/harness/host";
+import { Value } from "typebox/value";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
+import { ParleyShow } from "../src/protocol/project.ts";
 import { OPTIONS, projects, send, setUp, startHost, tearDown, unlinkContract, untilContract } from "./helpers.ts";
 
 let host: Host | undefined;
@@ -157,6 +159,35 @@ describe("projects parley show", { timeout: 60_000 }, () => {
 			expect(result).toMatchObject({ code: 0, stderr: "" });
 			expect(result.stdout.split("\n")[0]).toBe(`# Where asks live (${status})`);
 		}
+	});
+
+	it("prints the text of the host request parley show, word for word", async () => {
+		await framed("shown-open");
+		await send({
+			type: "ask",
+			action: "answer",
+			caller: "user",
+			answers: [{ slug: "shown-open", n: 1, answer: "own", label: "In the store", words: ["Keep it."] }],
+		});
+		await contract("shown-contract");
+		await contract("shown-done");
+		await unlinkContract("shown-done");
+		await send({ type: "parley", action: "end", caller: "pi-1", slug: "shown-done", status: "done" });
+
+		const shown = await Promise.all(
+			["shown-open", "shown-contract", "shown-done"].map(async (slug) => {
+				const reply = Value.Parse(ParleyShow, await send({ type: "parley", action: "show", slug }));
+				expect(reply.parley.slug).toBe(slug);
+				expect(await projects(["parley", "show", slug])).toEqual({ code: 0, stdout: reply.text, stderr: "" });
+
+				return reply;
+			}),
+		);
+
+		expect(shown.map((reply) => reply.parley.status)).toEqual(["open", "contract", "done"]);
+		expect(shown[0]?.text).toContain("Keep it.\n");
+		expect(shown[1]?.text).toContain("## Terms\n\nThese are the terms\n");
+		expect(shown[2]?.text.split("\n")[0]).toBe("# Where asks live (done)");
 	});
 
 	it("fails with one line for an unknown slug", async () => {

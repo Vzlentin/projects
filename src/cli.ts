@@ -24,14 +24,7 @@ import {
 	sendRuleList,
 } from "./project-tool.ts";
 import { EdgeKind, ItemState } from "./protocol/item.ts";
-import {
-	parleyShowText,
-	Rule,
-	type RuleFilter,
-	RuleKind,
-	RuleStatus,
-	type RuleUserChange,
-} from "./protocol/project.ts";
+import { ParleyShow, Rule, type RuleFilter, RuleKind, RuleStatus, type RuleUserChange } from "./protocol/project.ts";
 
 function fail(message: string): never {
 	throw new Error(message);
@@ -100,10 +93,20 @@ async function parleyCommand(args: string[], host: string | undefined): Promise<
 	const json = flag === "--json";
 
 	if (args.length !== (json ? 3 : 2) || action !== "show" || slug === undefined || slug.startsWith("--")) usage();
-	const reply = await requestEntry({ type: "parley", action: "read", slug }, { start: true, host });
 
-	if (!Value.Check(ParleyAsks, reply)) throw new Error("The host replied with no parley");
-	process.stdout.write(json ? `${JSON.stringify(reply)}\n` : parleyShowText(reply));
+	if (json) {
+		const reply = await requestEntry({ type: "parley", action: "read", slug }, { start: true, host });
+
+		if (!Value.Check(ParleyAsks, reply)) throw new Error("The host replied with no parley");
+		process.stdout.write(`${JSON.stringify(reply)}\n`);
+
+		return;
+	}
+
+	const reply = await requestEntry({ type: "parley", action: "show", slug }, { start: true, host });
+
+	if (!Value.Check(ParleyShow, reply)) throw new Error("The host replied with no parley");
+	process.stdout.write(reply.text);
 }
 
 /** Runs `parley note [<slug>] <ask> <note>`: the ask is its number in the parley `slug`, else its ID. */

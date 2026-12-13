@@ -244,6 +244,11 @@ export const ParleyAsks = Type.Object({ ...HarnessParleyAsks.properties, parley:
 
 export type ParleyAsks = Static<typeof ParleyAsks>;
 
+/** A parley and its text: `parleyShowText` of the parley and its asks. */
+export const ParleyShow = Type.Object({ parley: Parley, text: Type.String() });
+
+export type ParleyShow = Static<typeof ParleyShow>;
+
 /** The reply of a write of asks, whose parleys have their context. */
 export const AskWrite = Type.Object({ ...HarnessAskWrite.properties, parleys: Type.Array(ParleyAsks) });
 

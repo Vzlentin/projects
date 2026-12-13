@@ -863,6 +863,28 @@
 				"type": "object",
 				"required": [
 					"type",
+					"action",
+					"slug"
+				],
+				"properties": {
+					"type": {
+						"type": "string",
+						"const": "parley"
+					},
+					"action": {
+						"type": "string",
+						"const": "show"
+					},
+					"slug": {
+						"type": "string",
+						"pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+					}
+				}
+			},
+			{
+				"type": "object",
+				"required": [
+					"type",
 					"action"
 				],
 				"properties": {
@@ -2754,6 +2776,161 @@
 						}
 					]
 				}
+			}
+		}
+	},
+	"ParleyShow": {
+		"type": "object",
+		"required": [
+			"parley",
+			"text"
+		],
+		"properties": {
+			"parley": {
+				"anyOf": [
+					{
+						"type": "object",
+						"required": [
+							"id",
+							"slug",
+							"title",
+							"goal",
+							"at",
+							"by",
+							"status"
+						],
+						"properties": {
+							"id": {
+								"type": "integer",
+								"minimum": 1
+							},
+							"slug": {
+								"type": "string",
+								"pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+							},
+							"title": {
+								"type": "string",
+								"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+								"description": "plain text, no backticks or **"
+							},
+							"goal": {
+								"type": "string",
+								"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+								"description": "plain text, no backticks or **"
+							},
+							"evidence": {
+								"type": "array",
+								"items": {
+									"type": "string",
+									"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+									"description": "plain text, no backticks or **"
+								},
+								"minItems": 1
+							},
+							"at": {
+								"type": "integer",
+								"minimum": 0
+							},
+							"by": {
+								"type": "string"
+							},
+							"status": {
+								"type": "string",
+								"const": "open"
+							},
+							"design_sense": {
+								"type": "string",
+								"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+								"description": "plain text, no backticks or **"
+							},
+							"context": {
+								"type": "string",
+								"pattern": "\\S"
+							}
+						}
+					},
+					{
+						"type": "object",
+						"required": [
+							"id",
+							"slug",
+							"title",
+							"goal",
+							"at",
+							"by",
+							"status",
+							"design_sense"
+						],
+						"properties": {
+							"id": {
+								"type": "integer",
+								"minimum": 1
+							},
+							"slug": {
+								"type": "string",
+								"pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+							},
+							"title": {
+								"type": "string",
+								"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+								"description": "plain text, no backticks or **"
+							},
+							"goal": {
+								"type": "string",
+								"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+								"description": "plain text, no backticks or **"
+							},
+							"evidence": {
+								"type": "array",
+								"items": {
+									"type": "string",
+									"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+									"description": "plain text, no backticks or **"
+								},
+								"minItems": 1
+							},
+							"at": {
+								"type": "integer",
+								"minimum": 0
+							},
+							"by": {
+								"type": "string"
+							},
+							"status": {
+								"anyOf": [
+									{
+										"type": "string",
+										"const": "contract"
+									},
+									{
+										"anyOf": [
+											{
+												"type": "string",
+												"const": "done"
+											},
+											{
+												"type": "string",
+												"const": "dropped"
+											}
+										]
+									}
+								]
+							},
+							"design_sense": {
+								"type": "string",
+								"pattern": "^(?![\\s\\S]*(`|\\*\\*))[\\s\\S]*\\S",
+								"description": "plain text, no backticks or **"
+							},
+							"context": {
+								"type": "string",
+								"pattern": "\\S"
+							}
+						}
+					}
+				]
+			},
+			"text": {
+				"type": "string"
 			}
 		}
 	},

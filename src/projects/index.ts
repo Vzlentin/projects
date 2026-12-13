@@ -41,12 +41,15 @@ const active = () => false;
 /** Whether a request with an action is a `list` or a `read`, which a widget can poll, and not a change. */
 const listOrRead = (request: EntryLine) => request.action === "list" || request.action === "read";
 
+/** Whether a parley request is a `list`, a `read` or a `show`, which a widget can poll, and not a change. */
+const parleyListReadOrShow = (request: EntryLine) => listOrRead(request) || request.action === "show";
+
 /** Whether a request of each type of the project does not count as activity for the idle exit. */
 const PROJECT_PASSIVE = {
 	person: listOrRead,
 	thread: listOrRead,
 	rule: listOrRead,
-	parley: listOrRead,
+	parley: parleyListReadOrShow,
 	item: listOrRead,
 	repo: listOrRead,
 	message: active,

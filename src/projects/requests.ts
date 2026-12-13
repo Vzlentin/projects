@@ -5,6 +5,7 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { EntryHandles, EntryOpen } from "@vzlentin/harness/entry-api";
 import type { AnswerAuthorOf, AskRequest, Replies as HostReplies } from "@vzlentin/harness/protocol";
+import { parleyShowText } from "../protocol/project.ts";
 import type { ProjectRequest, Replies } from "../protocol/requests.ts";
 import { nextDigest, recordDigest } from "./digest.ts";
 import { stageItem, stageItems } from "./item-stage.ts";
@@ -218,6 +219,12 @@ async function parley(
 
 		case "read":
 			return readParley(host.harness, host.store, host.asks, request.slug, context);
+		case "show": {
+			const shown = await readParley(host.harness, host.store, host.asks, request.slug, context);
+
+			return { parley: shown.parley, text: parleyShowText(shown) };
+		}
+
 		case "list":
 			return { parleys: await host.store.parleys() };
 	}
