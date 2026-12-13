@@ -1,6 +1,6 @@
 import type { Host } from "@vzlentin/harness/host";
 import { Value } from "typebox/value";
-import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import { Message, Person, Rule, RuleList, Thread } from "../src/protocol/project.ts";
 import { projects, send, setUp, startHost, tearDown } from "./helpers.ts";
 
@@ -30,12 +30,12 @@ async function rules(): Promise<Rule[]> {
 	return Value.Parse(RuleList, await send({ type: "rule", action: "list" })).rules;
 }
 
-beforeAll(async () => {
+beforeEach(async () => {
 	await setUp();
 	host = await startHost();
 });
 
-afterAll(async () => {
+afterEach(async () => {
 	await host?.close();
 	await tearDown();
 });

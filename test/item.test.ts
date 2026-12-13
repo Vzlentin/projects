@@ -1,18 +1,18 @@
 import type { Host } from "@vzlentin/harness/host";
 import { Value } from "typebox/value";
-import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import { Edge, type EdgeKind, ItemList, type ItemState, StagedItem } from "../src/protocol/item.ts";
 import type { ProjectRequest } from "../src/protocol/requests.ts";
 import { framed, send, setUp, spawnWithId, startHost, tearDown } from "./helpers.ts";
 
 let host: Host | undefined;
 
-beforeAll(async () => {
+beforeEach(async () => {
 	await setUp();
 	host = await startHost();
 });
 
-afterAll(async () => {
+afterEach(async () => {
 	await host?.close();
 	await tearDown();
 });
@@ -106,8 +106,8 @@ describe("the work items of the store", { timeout: 30_000 }, () => {
 		const added: number[] = [];
 
 		for (let n = 0; n < 10; n++) added.push((await add(`Item ${n}`)).id);
-		expect(added).toEqual([3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
-		expect(await list()).toEqual([1, 2, ...added]);
+		expect(added).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+		expect(await list()).toEqual(added);
 	});
 
 	it("writes an edge once, and gives the stored edge again for the same ends and kind", async () => {
@@ -355,6 +355,11 @@ describe("the work items of the store", { timeout: 30_000 }, () => {
 	});
 
 	it("keeps the items and the counter after a restart", async () => {
+		await add("Kept open");
+		await add("Kept done");
+		await add("Kept dropped");
+		await send({ type: "item", action: "set", caller: "cli", id: 2, state: "done" });
+		await send({ type: "item", action: "set", caller: "cli", id: 3, state: "dropped" });
 		const open = await list();
 		const ids = [...open, ...(await list("done")), ...(await list("dropped"))];
 		const first = await read(1);

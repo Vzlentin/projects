@@ -6,7 +6,7 @@ import { openNodeSqliteDatabase } from "@earendil-works/pi-durable/storage/sqlit
 import type { Host } from "@vzlentin/harness/host";
 import { hostDir, MAIN_HOST } from "@vzlentin/harness/hosts";
 import { Value } from "typebox/value";
-import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import { ProjectStore } from "../src/projects/project-store.ts";
 import { ItemList, StagedItem } from "../src/protocol/item.ts";
 import {
@@ -24,12 +24,12 @@ import {
 
 let host: Host | undefined;
 
-beforeAll(async () => {
+beforeEach(async () => {
 	await setUp();
 	host = await startHost();
 });
 
-afterAll(async () => {
+afterEach(async () => {
 	await host?.close();
 	await tearDown();
 });
@@ -40,6 +40,14 @@ async function checkout(dir: string): Promise<string> {
 	execFileSync("git", ["init", "-q", dir]);
 
 	return realpath(dir);
+}
+
+/** Makes a new Git checkout at `dir`, adds it to the project as the repository `name`, and gives its real path. */
+async function addRepository(name: string, dir: string): Promise<string> {
+	const path = await checkout(dir);
+	await send({ type: "repo", action: "add", caller: "cli", name, path });
+
+	return path;
 }
 
 async function addItem(title: string, repository?: string): Promise<StagedItem> {
@@ -82,7 +90,7 @@ describe("the repositories of the project", { timeout: 60_000 }, () => {
 	});
 
 	it("adds a repository only at the top level of a checkout, once by name and once by path", async () => {
-		const harness = await realpath(join(hostDir(MAIN_HOST), "harness"));
+		const harness = await addRepository("harness", join(hostDir(MAIN_HOST), "harness"));
 		const sub = join(harness, "src");
 		await mkdir(sub);
 		const plain = await mkdtemp(join(root, "plain-"));
@@ -105,9 +113,8 @@ describe("the repositories of the project", { timeout: 60_000 }, () => {
 	});
 
 	it("checks the repository of an item at each add and set, and a set with null clears it", async () => {
-		const core = await checkout(join(root, "core"));
-		await send({ type: "repo", action: "add", caller: "cli", name: "core", path: core });
-		const harness = await realpath(join(hostDir(MAIN_HOST), "harness"));
+		const harness = await addRepository("harness", join(hostDir(MAIN_HOST), "harness"));
+		const core = await addRepository("core", join(root, "core"));
 
 		expect(await send({ type: "repo", action: "list" })).toEqual({
 			repositories: [
@@ -129,6 +136,8 @@ describe("the repositories of the project", { timeout: 60_000 }, () => {
 	});
 
 	it("prints the repository of an item, and clears it with --no-repository, an empty repository of the item tool", async () => {
+		await addRepository("harness", join(hostDir(MAIN_HOST), "harness"));
+		await addRepository("core", join(root, "core"));
 		const repo = await projects(["repo", "list"]);
 		expect(repo.stdout.split("\n")[0]).toMatch(/^core \//);
 

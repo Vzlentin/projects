@@ -1,5 +1,5 @@
 import type { Host } from "@vzlentin/harness/host";
-import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import { projects, setUp, startHost, tearDown } from "./helpers.ts";
 
 const USAGE_LINE = "  projects item [list [--state <state>]]\n";
@@ -16,12 +16,12 @@ async function item(args: readonly string[]): Promise<string> {
 	return result.stdout;
 }
 
-beforeAll(async () => {
+beforeEach(async () => {
 	await setUp();
 	host = await startHost();
 });
 
-afterAll(async () => {
+afterEach(async () => {
 	await host?.close();
 	await tearDown();
 });
@@ -48,6 +48,12 @@ describe("projects item", { timeout: 60_000 }, () => {
 	});
 
 	it("refuses bad arguments before any request, and prints the usage for other words", async () => {
+		await item(["add", "Move the config file", "--text", "Into vite.config.ts."]);
+		await item(["add", "Drop the flag"]);
+		await item(["link", RUN, "serves", "item:1"]);
+		await item(["set", "2", "dropped", "--text", "Not needed."]);
+		await item(["link", "item:1", "needs", "item:2"]);
+
 		const cases: [string[], string][] = [
 			[["show", "0"], "Invalid item id: 0\n"],
 			[["set", "1.5", "done"], "Invalid item id: 1.5\n"],

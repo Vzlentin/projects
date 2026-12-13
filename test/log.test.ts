@@ -9,7 +9,7 @@ import { statePaths } from "@vzlentin/harness/protocol";
 import * as tool from "@vzlentin/harness/tool";
 import type { TSchema } from "typebox";
 import { Value } from "typebox/value";
-import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import { type LogApi, type LogToolDefinition, registerLog } from "../pi/log.ts";
 import * as logTool from "../src/log-tool.ts";
 import { LOG_INDEX_FILE } from "../src/projects/log-index.ts";
@@ -32,13 +32,13 @@ const WORD = "quokkazanzibar";
 
 let host: Host | undefined;
 
-beforeAll(async () => {
+beforeEach(async () => {
 	await setUp();
 	host = await startHost();
 	await agentTurn(`Remember ${WORD}`);
 });
 
-afterAll(async () => {
+afterEach(async () => {
 	await host?.close();
 	await tearDown();
 });
@@ -148,8 +148,8 @@ describe("log of the host", { timeout: 30_000 }, () => {
 	});
 
 	it("refuses each sql query that is not one SELECT statement, and leaves the store as it was", async () => {
-		const before = storeSnapshot();
 		await logText("search", WORD);
+		const before = storeSnapshot();
 		await logText("sql", "SELECT name FROM sqlite_master");
 		await logText("sql", "SELECT * FROM pragma_table_info('entries')");
 
@@ -225,7 +225,7 @@ describe("log of the host", { timeout: 30_000 }, () => {
 		);
 
 		writeFileSync(session.getSessionFile() ?? "", `${lines.join("\n")}\n`, { flag: "a" });
-		rmSync(indexFile());
+		rmSync(indexFile(), { force: true });
 
 		const done: string[] = [];
 		const search = logText("search", "bulk").then(() => done.push("search"));

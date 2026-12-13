@@ -136,6 +136,8 @@ export default defineConfig({
 		setupFiles: ["test/setup.ts"],
 		// Vite transforms harness, so the hosts of the tests load the entry of this checkout in the module graph of the tests.
 		server: { deps: { inline: ["@vzlentin/harness"] } },
+		// Files and the tests in each file run in a random order. Vitest prints the seed, and `--sequence.seed <seed>` repeats an order.
+		sequence: { shuffle: true },
 	},
 	pack: {
 		entry: ["src/**/*.ts"],

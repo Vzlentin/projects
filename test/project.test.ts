@@ -6,7 +6,7 @@ import type { JsonValue } from "@earendil-works/chord/json";
 import { type Host, runHost } from "@vzlentin/harness/host";
 import { statePaths } from "@vzlentin/harness/protocol";
 import { Value } from "typebox/value";
-import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import { sessionDoc } from "../src/projects/project-docs.ts";
 import { WorkItem } from "../src/protocol/item.ts";
 import {
@@ -96,12 +96,12 @@ function utcMinute(at: number): string {
 	return `${Number(day)} ${month} ${time.slice(0, 5)}`;
 }
 
-beforeAll(async () => {
+beforeEach(async () => {
 	await setUp();
 	host = await startHost();
 });
 
-afterAll(async () => {
+afterEach(async () => {
 	await host?.close();
 	await tearDown();
 });

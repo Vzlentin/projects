@@ -22,7 +22,7 @@ import {
 	statePaths,
 } from "@vzlentin/harness/protocol";
 import { Value } from "typebox/value";
-import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import { endParley, writeRound } from "../src/projects/parleys.ts";
 import { ProjectStore } from "../src/projects/project-store.ts";
 import { ItemList } from "../src/protocol/item.ts";
@@ -87,14 +87,14 @@ async function stored(): Promise<{ parleys: ParleyList; open: AskList }> {
 	};
 }
 
-beforeAll(async () => {
+beforeEach(async () => {
 	await setUp();
 	// The tests of a failed end drop the asks through the handles of the fixture entry.
 	setEntry("projects", PROJECTS_FIXTURE);
 	host = await startHost();
 });
 
-afterAll(async () => {
+afterEach(async () => {
 	await host?.close();
 	await tearDown();
 });

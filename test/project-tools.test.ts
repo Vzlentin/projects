@@ -9,7 +9,7 @@ import { AskWrite, type EntryRequestLine, type Replies, type Request } from "@vz
 import type { Send, SendEntry } from "@vzlentin/harness/tool";
 import { Type } from "typebox";
 import { Value } from "typebox/value";
-import { afterAll, beforeAll, describe, expect, it, onTestFinished } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished } from "vite-plus/test";
 import { PARLEY_TOOL_DESCRIPTION, projectTools, projectToolsExtension } from "../src/project-tool.ts";
 import {
 	agentTurn,
@@ -78,12 +78,12 @@ function openProjectHost(store: string, reached?: () => void): Promise<Harness> 
 	return openDurableHost(store, [extension]);
 }
 
-beforeAll(async () => {
+beforeEach(async () => {
 	await setUp();
 	host = await startHost();
 });
 
-afterAll(async () => {
+afterEach(async () => {
 	await host?.close();
 	await tearDown();
 });

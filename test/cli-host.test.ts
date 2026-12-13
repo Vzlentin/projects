@@ -1,11 +1,11 @@
 import { writeFile } from "node:fs/promises";
 import { entriesPath } from "@vzlentin/harness/entries";
-import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import { createHost, projects, setUp, startHost, tearDown } from "./helpers.ts";
 
-beforeAll(setUp);
+beforeEach(setUp);
 
-afterAll(tearDown);
+afterEach(tearDown);
 
 describe("the host of a projects command", { timeout: 60_000 }, () => {
 	it("is --host, else HARNESS_HOST, else the host of the cwd", async () => {

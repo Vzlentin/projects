@@ -1,7 +1,7 @@
 import type { Host } from "@vzlentin/harness/host";
 import { AskList, AskWrite, Parley, ParleyAsks } from "@vzlentin/harness/protocol";
 import { Value } from "typebox/value";
-import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import { ItemList, StagedItem } from "../src/protocol/item.ts";
 import {
 	answer,
@@ -21,12 +21,12 @@ import {
 
 let host: Host | undefined;
 
-beforeAll(async () => {
+beforeEach(async () => {
 	await setUp();
 	host = await startHost();
 });
 
-afterAll(async () => {
+afterEach(async () => {
 	await host?.close();
 	await tearDown();
 });
