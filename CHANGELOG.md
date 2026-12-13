@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.2.1](https://github.com/Vzlentin/projects/compare/v0.2.0...v0.2.1) (2026-12-13)
+
+
+### Features
+
+* **parleys:** add a parley show request that returns the Markdown text ([7ca23cd](https://github.com/Vzlentin/projects/commit/7ca23cd50c1b63639a3c76356f57af23384f0f4e))
+
+
+### Bug Fixes
+
+* **parley:** drop the say-back rule from the skill ([357f15a](https://github.com/Vzlentin/projects/commit/357f15a82d592f87a9d41095a9d467f0f64f45b7))
+
 ## [0.2.0](https://github.com/Vzlentin/projects/compare/v0.1.0...v0.2.0) (2026-12-12)
 
 
