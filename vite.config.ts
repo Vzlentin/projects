@@ -42,7 +42,7 @@ export default defineConfig({
 		sortImports: { newlinesBetween: false },
 		ignorePatterns: [
 			"dist/**",
-			"tools/oxlint/anti-slop/**",
+			"tools/oxlint/rules/anti-slop/**",
 			".release-please-manifest.json",
 			"CHANGELOG.md",
 			"test/fixtures/protocol-schemas.json",
@@ -63,14 +63,20 @@ export default defineConfig({
 			".pi/**",
 			".roo/**",
 			".windsurf/**",
-			"tools/oxlint/anti-slop/**",
+			"tools/oxlint/rules/anti-slop/**",
 			"dist/**",
 		],
 		// The `plugins` key replaces the defaults, so it keeps them. The `import` plugin only finds cycles when it is on here.
 		plugins: ["unicorn", "typescript", "oxc", "import"],
-		jsPlugins: [{ name: "anti-slop", specifier: "./tools/oxlint/anti-slop/index.ts" }],
+		jsPlugins: [
+			{ name: "anti-slop", specifier: "./tools/oxlint/rules/anti-slop/index.ts" },
+			{ name: "local", specifier: "./tools/oxlint/rules/index.ts" },
+		],
 		rules: {
 			"oxc/no-accumulating-spread": "error",
+			"local/no-breadcrumbs": "error",
+			"local/no-focused-or-skipped-tests": "error",
+			"local/no-ts-or-lint-suppression": "error",
 			"anti-slop/no-array-filter-map": "error",
 			"anti-slop/no-reduce-accumulator-copy": "error",
 			"anti-slop/no-chained-type-assertions": "error",
@@ -94,6 +100,12 @@ export default defineConfig({
 			// No module import cycle in `src/`. A type-only import does not count.
 			{ files: ["src/**/*.ts"], rules: { "import/no-cycle": ["error", { ignoreTypes: true }] } },
 			restrictImports(["src/**", "test/**", "pi/**"], harnessImports),
+			// Other repositories copy `tools/oxlint/rules/` as it is, so its files import nothing from outside it.
+			restrictImports(["tools/oxlint/rules/**"], {
+				group: ["**", "!vite-plus/lint/plugins", "!node:*", "!node:*/**", "!./*"],
+				message:
+					"A rule in tools/oxlint/rules/ imports only vite-plus/lint/plugins, Node built-ins and the files of its folder.",
+			}),
 			// An override replaces the rule config of the earlier one, so the Pi package repeats `harnessImports`. It comes last:
 			// its `!` subpaths would let a runtime import of an exported harness subpath pass the pattern before it.
 			restrictImports(
