@@ -24,6 +24,11 @@ jobs:
         run: bash .github/scripts/harness-range.sh
       - run: npm ci
       - run: npm run check
+      # tear runs the TypeScript model tests on Bun.
+      - uses: oven-sh/setup-bun@v2
+      - run: npm run test:tear
+      # Each planted bug must make tear exit 1: a failure found, not a pass, an inconclusive run or an error.
+      - run: npm run test:tear:bugs
 
   # On main, release-please opens or updates the release PR. When that PR is merged, it creates the tag and the GitHub
   # release, and the publish job runs.

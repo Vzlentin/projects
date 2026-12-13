@@ -41,7 +41,9 @@
 		"prepare": "npm run build && vp config --no-agent",
 		"prepack": "npm run build",
 		"check": "npm run build && vp check --deny-warnings && tsc -p tsconfig.json && vp test",
-		"test": "vp test"
+		"test": "vp test",
+		"test:tear": "tear test test/parley.tear.ts --runs 200 --schedule random",
+		"test:tear:bugs": "for bug in stale-read split-commit; do tear test test/parley.tear.ts --runs 200 --schedule random --plant-bug --bug-name $bug; code=$?; if [ $code -ne 1 ]; then echo \"tear exited $code on the planted bug $bug, not 1\"; exit 1; fi; done"
 	},
 	"dependencies": {
 		"@earendil-works/chord": "1.9.0",
@@ -52,6 +54,7 @@
 		"typebox": "1.3.27"
 	},
 	"devDependencies": {
+		"@anomaly/tear": "0.3.1",
 		"@types/node": "26.6.4",
 		"typescript": "7.0.2",
 		"vite-plus": "1.8.0"
