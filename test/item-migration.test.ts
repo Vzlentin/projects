@@ -152,10 +152,21 @@ async function storeBeforeItems(
 	const store = await openDurableHost(join(statePaths(PROJECT).dir, "durable.sqlite"), []);
 
 	try {
-		const state = await store.snapshot(ChildRecords, BACKGROUND_CONTEXT);
+		const root = await store.root(BACKGROUND_CONTEXT);
 
-		if (state === undefined) throw new Error("no records");
-		const old: ChildrenState = Value.Clone(state);
+		const old = await store.commit(async (tx) => {
+			const records: ChildrenState = Value.Clone(await tx.doc(ChildRecords));
+
+			for (const todo of (await tx.doc(ConversationTodos, root.id)).todos) {
+				const ask = asks[todo.id];
+
+				if (ask !== undefined) todo.ask = ask;
+			}
+
+			await tx.retireDoc(ChildRecords);
+
+			return records;
+		}, BACKGROUND_CONTEXT);
 
 		const children = Object.fromEntries(
 			Object.entries(old.children).map(([handle, { labels: _labels, ...record }]) => {
@@ -164,18 +175,6 @@ async function storeBeforeItems(
 				return [handle, { ...record, serves: id === undefined ? { kind: "spawner" } : { kind: "todo", id } }];
 			}),
 		);
-
-		const root = await store.root(BACKGROUND_CONTEXT);
-
-		await store.commit(async (tx) => {
-			for (const todo of (await tx.doc(ConversationTodos, root.id)).todos) {
-				const ask = asks[todo.id];
-
-				if (ask !== undefined) todo.ask = ask;
-			}
-
-			await tx.retireDoc(ChildRecords);
-		}, BACKGROUND_CONTEXT);
 
 		await store.commit(async (tx) => {
 			Object.assign(await tx.doc(ChildrenV5), { children, requests: old.requests });
@@ -387,9 +386,14 @@ describe("the move of the todos of the project to items", { timeout: 60_000 }, (
 		const store = await openDurableHost(join(statePaths(LABELS_PROJECT).dir, "durable.sqlite"), []);
 
 		try {
-			const state = await store.snapshot(ChildRecords, BACKGROUND_CONTEXT);
+			const state = await store.commit(async (tx) => {
+				const records: ChildrenState = Value.Clone(await tx.doc(ChildRecords));
+				await tx.retireDoc(ChildRecords);
+				// A store of version 6 had no host that moved its edges.
+				await tx.retireDoc(LabelMove);
 
-			if (state === undefined) throw new Error("no records");
+				return records;
+			}, BACKGROUND_CONTEXT);
 
 			const served = {
 				[byItem]: { serves: { kind: "item" } },
@@ -399,19 +403,13 @@ describe("the move of the todos of the project to items", { timeout: 60_000 }, (
 			} satisfies Record<string, durable.JsonObject>;
 
 			const children = Object.fromEntries(
-				Object.entries(Value.Clone(state).children).map(([handle, { labels: _labels, ...record }]) => [
+				Object.entries(state.children).map(([handle, { labels: _labels, ...record }]) => [
 					handle,
 					{ ...record, ...served[handle] },
 				]),
 			);
 
 			const agent = `agent:${state.children[byItem]?.conversationId}`;
-
-			await store.commit(async (tx) => {
-				await tx.retireDoc(ChildRecords);
-				// A store of version 6 had no host that moved its edges.
-				await tx.retireDoc(LabelMove);
-			}, BACKGROUND_CONTEXT);
 
 			await addEdge(LABELS_PROJECT, { from: agent, kind: "serves", to: `item:${item}`, at: 1, by: "old" });
 

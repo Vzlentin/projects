@@ -77,6 +77,8 @@ export default defineConfig({
 			"local/no-breadcrumbs": "error",
 			"local/no-focused-or-skipped-tests": "error",
 			"local/no-ts-or-lint-suppression": "error",
+			"local/one-transaction-per-commit": "error",
+			"local/no-outer-read-in-commit": "error",
 			"anti-slop/no-array-filter-map": "error",
 			"anti-slop/no-reduce-accumulator-copy": "error",
 			"anti-slop/no-chained-type-assertions": "error",

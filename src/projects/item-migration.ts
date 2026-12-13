@@ -27,6 +27,7 @@ export async function migrateTodos(
 	// A read of a list in a commit creates a missing list, so the commit reads only a list that exists.
 	const hasList = await todos.has(harness, root, context);
 
+	// oxlint-disable-next-line local/one-transaction-per-commit -- the items load in the commit that moves the todos of the list, by design
 	await harness.commit(async (tx) => {
 		const at = Date.now();
 		const list = hasList ? await todos.draft(tx, root) : { todos: [] };

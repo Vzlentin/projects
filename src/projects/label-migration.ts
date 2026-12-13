@@ -46,6 +46,7 @@ export async function migrateLabels(
 		}
 	}
 
+	// oxlint-disable-next-line local/one-transaction-per-commit -- the edges go in the commit that marks the move by design
 	await harness.commit(async (tx) => {
 		(await tx.doc(LabelMove)).at = Date.now();
 		await store.write(async (stx) => {

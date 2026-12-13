@@ -273,6 +273,7 @@ export async function endParley(
 		throw new Error(`Parley ${slug} is ${parley.status}: only an open parley or a contract ends`);
 	}
 
+	// oxlint-disable-next-line local/one-transaction-per-commit -- the store write runs in the commit of the asks by design, so no open ask of the parley comes before the end
 	return await harness.commit(async (tx) => {
 		const open = parleyAsks(await asks.inCommit(tx), parley.id).find((ask) => ask.state === "open");
 
@@ -375,6 +376,7 @@ export function parleyReaction({ harness, store, asks: askStore, warn }: ParleyR
 		if (ask.parley === undefined || !isReadBack(ask)) return;
 		const { id } = ask.parley;
 
+		// oxlint-disable-next-line local/one-transaction-per-commit -- the store write runs in the commit of the asks by design, so the asks it reads do not change before it
 		const refusal = await harness.commit(async (tx) => {
 			const asks = await askStore.inCommit(tx);
 
