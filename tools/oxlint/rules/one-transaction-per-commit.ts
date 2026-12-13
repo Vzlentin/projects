@@ -1,6 +1,7 @@
 import { defineRule } from "vite-plus/lint/plugins";
 import type { ESTree } from "vite-plus/lint/plugins";
-import { TRANSACTIONS, ancestors, transaction, within } from "./transactions.ts";
+import { ancestors, within } from "./ast.ts";
+import { TRANSACTIONS, transaction } from "./transactions.ts";
 
 /** The calls whose callback must stay one transaction. */
 const COMMITS = new Set(["commit"]);

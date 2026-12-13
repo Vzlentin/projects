@@ -23,7 +23,7 @@ function oneLine(comment: Comment): string {
 
 /** The line of `comment` where TypeScript reads a directive: the text of a line comment, or the last line of a block comment. */
 function tsDirectiveLine(comment: Comment): string {
-	if (comment.type === "Line") return comment.value.replace(/^\/?\s*/u, "").trim();
+	if (comment.type === "Line") return comment.value.replace(/^\/*\s*/u, "").trim();
 
 	return (comment.value.split("\n").at(-1) ?? "").replace(/^[\s/*]*/u, "").trim();
 }
@@ -115,7 +115,7 @@ export const noTsOrLintSuppressionRule = defineRule({
 
 				for (const comment of comments) {
 					const ts = TS_DIRECTIVE.exec(tsDirectiveLine(comment));
-					const lint = ts === null ? lintDirective(comment) : undefined;
+					const lint = lintDirective(comment);
 					const bareTs = ts !== null && (ts[2] ?? "").replace(/^[\s:-]+/u, "") === "";
 					const bareLint = lint !== undefined && lint.kind === "disable" && lint.reason === "";
 
@@ -131,10 +131,12 @@ export const noTsOrLintSuppressionRule = defineRule({
 							messageId: "hidden",
 							data: { text: oneLine(comment), line: start.line },
 						});
-					} else if (ts !== null) {
-						context.report({ loc: comment.loc, messageId: "ts", data: { directive: (ts[1] ?? "").toLowerCase() } });
 					} else {
-						context.report({ loc: comment.loc, messageId: "lint", data: { directive: lint?.name } });
+						if (bareTs) {
+							context.report({ loc: comment.loc, messageId: "ts", data: { directive: (ts?.[1] ?? "").toLowerCase() } });
+						}
+
+						if (bareLint) context.report({ loc: comment.loc, messageId: "lint", data: { directive: lint.name } });
 					}
 				}
 			},

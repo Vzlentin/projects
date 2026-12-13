@@ -162,6 +162,9 @@ const FIXTURES: Fixture[] = [
 				"/* oxlint-disable -- generated file */\n// @ts-ignore\nconst value: number = 1;",
 			"/// @ts-nocheck": "/// @ts-nocheck\nconst value = 1;",
 			"/// @ts-ignore": "/// @ts-ignore\nconst value: number = 1;",
+			"//// @ts-ignore": "//// @ts-ignore\nconst value: number = 1;",
+			"a bare disable in a block that ends with a reasoned @ts-ignore":
+				"/* oxlint-disable no-console\n * @ts-ignore because */\nconsole.log(1);",
 			"a JSDoc @ts-ignore": "/** @ts-ignore */\nconst value: number = 1;",
 			"@ts-expect-error on the last line of a block": "/*\n * foo\n * @ts-expect-error */\nconst value: number = 1;",
 			"@TS-NOCHECK": "// @TS-NOCHECK\nconst value = 1;",

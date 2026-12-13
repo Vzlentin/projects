@@ -1,5 +1,6 @@
 import { defineRule } from "vite-plus/lint/plugins";
 import type { ESTree } from "vite-plus/lint/plugins";
+import { propertyName } from "./ast.ts";
 
 /** The test functions that a modifier can focus or skip. */
 const TEST_FUNCTIONS = new Set(["it", "test", "describe", "suite", "bench"]);
@@ -12,13 +13,6 @@ const FOCUS_OR_SKIP_FUNCTIONS = new Set(["fit", "xit", "fdescribe", "xdescribe"]
 
 /** What focuses or skips a test: a function such as `xit`, or a modifier such as `.only`. */
 type Focus = { messageId: "function"; data: { name: string } } | { messageId: "modifier"; data: { modifier: string } };
-
-/** The name of the property that `node` reads, when the source names it. */
-function propertyName(node: ESTree.MemberExpression): string | undefined {
-	if (!node.computed) return node.property.type === "Identifier" ? node.property.name : undefined;
-
-	return node.property.type === "Literal" && node.property.value !== null ? String(node.property.value) : undefined;
-}
 
 /** What focuses or skips the test that `callee` calls, such as `it.only`, `describe.skip.each` or `fit.each`. */
 function focus(callee: ESTree.Expression): Focus | undefined {

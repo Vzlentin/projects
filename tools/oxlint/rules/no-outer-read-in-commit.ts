@@ -1,6 +1,7 @@
 import { defineRule } from "vite-plus/lint/plugins";
 import type { ESTree, Reference, Scope, SourceCode, Variable } from "vite-plus/lint/plugins";
-import { TRANSACTIONS, ancestors, propertyName, transaction, within } from "./transactions.ts";
+import { ancestors, propertyName, within } from "./ast.ts";
+import { TRANSACTIONS, transaction } from "./transactions.ts";
 import type { Transaction, TransactionCallback } from "./transactions.ts";
 
 /** The operators that compare two values. */
