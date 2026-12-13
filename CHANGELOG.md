@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.2.0](https://github.com/Vzlentin/projects/compare/v0.1.0...v0.2.0) (2026-12-12)
+
+
+### ⚠ BREAKING CHANGES
+
+* agents no longer have the thread and rule tools. Children no longer inherit the parley, item, repository and memory tools. In Pi, these tools are only in the projects namespace of codemode.
+
+### Features
+
+* give the project and log tools only to the host agent and through codemode ([1cd1529](https://github.com/Vzlentin/projects/commit/1cd15297fbabe4dc29023fb0d55b828ac7dada43))
+
+
+### Bug Fixes
+
+* drop the asks of an ended open parley before the parley, and default design_sense ([785f412](https://github.com/Vzlentin/projects/commit/785f412ed823b6276337467a6d599b5ddaf5855e))
+* **parleys:** end a parley in one commit that refuses an open ask ([9420b56](https://github.com/Vzlentin/projects/commit/9420b569ca2da947cb0e24ce99a68f77b2dc0799))
+
 ## [0.1.0](https://github.com/Vzlentin/projects/compare/v0.0.1...v0.1.0) (2026-12-10)
 
 
