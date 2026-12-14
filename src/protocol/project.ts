@@ -564,7 +564,7 @@ function askStateText(ask: Ask): string {
  * its goal and its context, then each ask with options with its state, then the design sense and the evidence when they
  * are set. It leaves out the read-backs, which are the asks with no options. For an open parley, each answered ask also
  * gives the words of the user. For a contract, a done or a dropped parley, the asks give no words, and `## Terms` gives
- * the title of the last read-back that the user answered `ok`: the terms that he accepted.
+ * the title of the last read-back that the user answered `ok`, then its view when it has one: the terms that he accepted.
  */
 export function parleyShowText(reply: ParleyAsks): string {
 	const { parley } = reply;
@@ -585,7 +585,11 @@ export function parleyShowText(reply: ParleyAsks): string {
 		? undefined
 		: reply.asks.findLast((ask) => isReadBack(ask) && ask.state === "answered" && ask.answer === "ok");
 
-	if (terms !== undefined) blocks.push("## Terms", terms.title);
+	if (terms !== undefined) {
+		blocks.push("## Terms", terms.title);
+
+		if (terms.view !== undefined) blocks.push(terms.view);
+	}
 
 	if (parley.design_sense !== undefined) blocks.push("## Design sense", parley.design_sense);
 

@@ -6,11 +6,16 @@ import { OPTIONS, projects, send, setUp, startHost, tearDown, unlinkContract, un
 
 let host: Host | undefined;
 
+/** A read-back ask: its title, and its view when it has one. */
+type ReadBack = { title: string; view?: string };
+
+const TERMS: ReadBack = { title: "These are the terms" };
+
 /**
- * Writes the parley `slug` with its context, one call, its evidence, its design sense and a read-back, as the caller
- * `pi-1`.
+ * Writes the parley `slug` with its context, one call, its evidence, its design sense and the read-back `readBack`, as
+ * the caller `pi-1`.
  */
-async function framed(slug: string): Promise<void> {
+async function framed(slug: string, readBack: ReadBack = TERMS): Promise<void> {
 	const parley = {
 		slug,
 		title: "Where asks live",
@@ -27,14 +32,17 @@ async function framed(slug: string): Promise<void> {
 		parley,
 		asks: [
 			{ title: "Where", kind: "your call", tension: "Speed or safety", options: OPTIONS, plan: "a", view: "The view" },
-			{ title: "These are the terms" },
+			readBack,
 		],
 	});
 }
 
-/** Answers the call of the parley `slug` in the user's own words, then `ok` to its read-back: the parley is a contract. */
-async function contract(slug: string): Promise<void> {
-	await framed(slug);
+/**
+ * Writes the parley `slug` with the read-back `readBack`, answers its call in the user's own words, then `ok` to its
+ * read-back: the parley is a contract.
+ */
+async function contract(slug: string, readBack: ReadBack = TERMS): Promise<void> {
+	await framed(slug, readBack);
 	await send({
 		type: "ask",
 		action: "answer",
@@ -100,6 +108,16 @@ describe("projects parley show", { timeout: 60_000 }, () => {
 			stderr: "",
 		});
 		expect(result.stdout).not.toContain("choose option b instead");
+	});
+
+	it("prints the view of the read-back answered ok after its title", async () => {
+		await contract("viewed", { title: "These are the terms", view: "1. Keep asks in files.\n2. One writer." });
+
+		const result = await projects(["parley", "show", "viewed"]);
+		expect(result.code).toBe(0);
+		expect(result.stdout).toContain(
+			"## Terms\n\nThese are the terms\n\n1. Keep asks in files.\n2. One writer.\n\n## Design sense",
+		);
 	});
 
 	it("prints the words of an answered ask while the parley is open", async () => {
