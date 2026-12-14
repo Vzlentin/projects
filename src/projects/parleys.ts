@@ -238,7 +238,7 @@ export async function takeParley(
 }
 
 /** The design sense of an open parley with none that ends as dropped: the schema of a dropped parley needs one. */
-const DROPPED_OPEN = "None: the parley was dropped while open.";
+export const DROPPED_OPEN = "None: the parley was dropped while open.";
 
 /**
  * Ends the parley `slug` with the status `status` for the caller `by`, and gives the parley. A contract ends as done or
@@ -323,7 +323,7 @@ export async function dropOrphanAsks(
 }
 
 /** Fails when the contract `slug` shapes an open item in `tx`. */
-async function closedWork(tx: StoreTx, slug: string): Promise<void> {
+export async function closedWork(tx: StoreTx, slug: string): Promise<void> {
 	const open = (await contractItems(tx, slug)).filter((item) => item.state === "open").map((item) => item.id);
 
 	if (open.length > 0) {
@@ -636,6 +636,6 @@ function lastNumber(asks: readonly Ask[], id: number): number {
 }
 
 /** Copies of the asks of the parley `id`, in the order of their numbers. */
-function parleyAsks(asks: readonly Ask[], id: number): Ask[] {
+export function parleyAsks(asks: readonly Ask[], id: number): Ask[] {
 	return asks.flatMap((ask) => (ask.parley?.id === id ? [Value.Clone(ask)] : []));
 }

@@ -9,6 +9,7 @@
  * `--plant-bug --bug-name split-commit` ends them with an end that drops the open asks and writes the parley in one
  * commit.
  */
+import { mkdtempSync, rmSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -27,9 +28,17 @@ import { hostDir, MAIN_HOST } from "@vzlentin/harness/hosts";
 import { type AnswerInput, type Ask, type AskInput, isReadBack, type ParleyEnd } from "@vzlentin/harness/protocol";
 import { Type } from "typebox";
 import { Value } from "typebox/value";
-import { contractItems, endContract, unlinkItem } from "../src/projects/items.ts";
-import { endParley, parleyReaction, writeAnswers, writeRound } from "../src/projects/parleys.ts";
-import { ProjectStore, type StoreTx } from "../src/projects/project-store.ts";
+import { endContract, unlinkItem } from "../src/projects/items.ts";
+import {
+	closedWork,
+	DROPPED_OPEN,
+	endParley,
+	parleyAsks,
+	parleyReaction,
+	writeAnswers,
+	writeRound,
+} from "../src/projects/parleys.ts";
+import { ProjectStore } from "../src/projects/project-store.ts";
 import type { Parley } from "../src/protocol/project.ts";
 import { fixtureHandles } from "./fixtures/projects.ts";
 
@@ -43,8 +52,18 @@ const BUGS = ["stale-read", "split-commit"] as const;
 
 type Bug = (typeof BUGS)[number];
 
-/** The design sense of an open parley with none that ends as dropped, as `endParley` gives it. */
-const DROPPED_OPEN = "None: the parley was dropped while open.";
+/** The variables of `process.env` that the boot of the host sets or deletes, and then restores. */
+const HOST_ENV = [
+	"XDG_STATE_HOME",
+	"XDG_CONFIG_HOME",
+	"PI_CODING_AGENT_DIR",
+	"HOME",
+	"VAULT",
+	"HARNESS_HOST",
+	"PI_SESSION_ID",
+	"PI_SESSION_FILE",
+	"HC_TERMINAL_ID",
+] as const;
 
 /** The error of an injected failure of the storage commit. */
 const STORAGE_FAILURE = "Injected failure of the storage commit";
@@ -142,6 +161,22 @@ type End = { readonly slug: string; readonly status: ParleyEnd; readonly by: str
 
 let booted: Promise<EntryAsks> | undefined;
 
+let scratch: string | undefined;
+
+/**
+ * The temporary directory of this process, which holds the directory of the host and the directory of each trial. The
+ * exit of the process removes it.
+ */
+function scratchDir(): string {
+	if (scratch === undefined) {
+		const dir = mkdtempSync(join(tmpdir(), "parley-tear-"));
+		process.on("exit", () => rmSync(dir, { recursive: true, force: true }));
+		scratch = dir;
+	}
+
+	return scratch;
+}
+
 /** The asks of the host, from one host of this process that loaded the projects fixture entry. */
 function entryAsks(): Promise<EntryAsks> {
 	booted ??= bootAsks();
@@ -151,30 +186,41 @@ function entryAsks(): Promise<EntryAsks> {
 
 /**
  * Runs a host in a temporary state with no vault, with the projects fixture entry, and gives its asks. The asks keep no
- * state of the host: each call works on the commit or the reader that it gets, so they serve every trial.
+ * state of the host: each call works on the commit or the reader that it gets, so they serve every trial. It restores
+ * `process.env` and removes the temporary state before it returns.
  */
 async function bootAsks(): Promise<EntryAsks> {
-	const root = await mkdtemp(join(tmpdir(), "parley-tear-host-"));
-	await mkdir(join(root, "agent"));
-	await mkdir(join(root, "home"));
-	await writeFile(join(root, "agent", "settings.json"), JSON.stringify({ retry: { enabled: false } }));
-	process.env.XDG_STATE_HOME = join(root, "state");
-	process.env.XDG_CONFIG_HOME = join(root, "config");
-	process.env.PI_CODING_AGENT_DIR = join(root, "agent");
-	process.env.HOME = join(root, "home");
+	const saved = HOST_ENV.map((name) => [name, process.env[name]] as const);
+	const root = await mkdtemp(join(scratchDir(), "host-"));
 
-	for (const name of ["VAULT", "HARNESS_HOST", "PI_SESSION_ID", "PI_SESSION_FILE", "HC_TERMINAL_ID"]) {
-		delete process.env[name];
+	try {
+		await mkdir(join(root, "agent"));
+		await mkdir(join(root, "home"));
+		await writeFile(join(root, "agent", "settings.json"), JSON.stringify({ retry: { enabled: false } }));
+		process.env.XDG_STATE_HOME = join(root, "state");
+		process.env.XDG_CONFIG_HOME = join(root, "config");
+		process.env.PI_CODING_AGENT_DIR = join(root, "agent");
+		process.env.HOME = join(root, "home");
+
+		for (const name of ["VAULT", "HARNESS_HOST", "PI_SESSION_ID", "PI_SESSION_FILE", "HC_TERMINAL_ID"]) {
+			delete process.env[name];
+		}
+
+		setEntry("projects", fileURLToPath(new URL("fixtures/projects.ts", import.meta.url)));
+		const running = await runHost({ host: MAIN_HOST, cwd: hostDir(MAIN_HOST), models: createModels() });
+
+		if (running === undefined) throw new Error("Another host has the lock of the temporary state");
+		await running.close();
+
+		return fixtureHandles().asks;
+	} finally {
+		for (const [name, value] of saved) {
+			if (value === undefined) delete process.env[name];
+			else process.env[name] = value;
+		}
+
+		await rm(root, { recursive: true, force: true });
 	}
-
-	setEntry("projects", fileURLToPath(new URL("fixtures/projects.ts", import.meta.url)));
-	const running = await runHost({ host: MAIN_HOST, cwd: hostDir(MAIN_HOST), models: createModels() });
-
-	if (running === undefined) throw new Error("Another host has the lock of the temporary state");
-	await running.close();
-	await rm(root, { recursive: true, force: true });
-
-	return fixtureHandles().asks;
 }
 
 /** Gives the planted bug `bug` of the run, and refuses a name that is not a planted bug. */
@@ -224,18 +270,6 @@ async function reopen(app: App): Promise<void> {
 	app.stores = await openStores(join(app.dir, "durable.sqlite"), app.faults, app.gates);
 }
 
-/** The open asks of the parley `id` in `asks`. */
-function openAsks(asks: readonly Ask[], id: number): Ask[] {
-	return asks.filter((ask) => ask.parley?.id === id && ask.state === "open");
-}
-
-/** Fails when the contract `slug` shapes an open item in `tx`, as `endParley` does. */
-async function refuseOpenWork(tx: StoreTx, slug: string): Promise<void> {
-	if ((await contractItems(tx, slug)).some((item) => item.state === "open")) {
-		throw new Error(`Parley ${slug} shapes open items: close them, and the contract ends`);
-	}
-}
-
 /**
  * The planted bug `stale-read`: `endParley` with its two commits, whose store write ends the parley of the first read,
  * outside the commit, and does not read it again.
@@ -248,7 +282,9 @@ async function staleReadEnd(app: App, { slug, status, by }: End): Promise<Parley
 	if (parley.status === "open") {
 		if (status !== "dropped") throw new Error(`Parley ${slug} is open: it ends only as dropped`);
 		await harness.commit(async (tx) => {
-			for (const ask of openAsks(await asks.inCommit(tx), parley.id)) await asks.drop(tx, ask.id, by);
+			const open = parleyAsks(await asks.inCommit(tx), parley.id).filter((ask) => ask.state === "open");
+
+			for (const ask of open) await asks.drop(tx, ask.id, by);
 		}, context);
 	} else if (parley.status !== "contract") {
 		throw new Error(`Parley ${slug} is ${parley.status}: only an open parley or a contract ends`);
@@ -256,7 +292,7 @@ async function staleReadEnd(app: App, { slug, status, by }: End): Promise<Parley
 
 	// oxlint-disable-next-line local/one-transaction-per-commit -- planted bug stale-read: the commits of endParley
 	return await harness.commit(async (tx) => {
-		const open = openAsks(await asks.inCommit(tx), parley.id)[0];
+		const open = parleyAsks(await asks.inCommit(tx), parley.id).find((ask) => ask.state === "open");
 
 		if (open?.parley !== undefined) throw new Error(`Parley ${slug} has open ask ${open.parley.n}: end it again`);
 
@@ -266,7 +302,7 @@ async function staleReadEnd(app: App, { slug, status, by }: End): Promise<Parley
 				return endContract(stx, { ...parley, design_sense: parley.design_sense ?? DROPPED_OPEN }, status, by);
 			}
 
-			await refuseOpenWork(stx, parley.slug);
+			await closedWork(stx, parley.slug);
 
 			return endContract(stx, parley, status, by);
 		});
@@ -286,7 +322,9 @@ async function splitCommitEnd(app: App, { slug, status, by }: End): Promise<Parl
 	return await harness.commit(async (tx) => {
 		const { id } = await store.parleyBySlug(slug);
 
-		for (const ask of openAsks(await asks.inCommit(tx), id)) await asks.drop(tx, ask.id, by);
+		const open = parleyAsks(await asks.inCommit(tx), id).filter((ask) => ask.state === "open");
+
+		for (const ask of open) await asks.drop(tx, ask.id, by);
 
 		return await store.write(async (stx) => {
 			const current = await stx.parley(id);
@@ -301,7 +339,7 @@ async function splitCommitEnd(app: App, { slug, status, by }: End): Promise<Parl
 				throw new Error(`Parley ${slug} is ${current.status}: only an open parley or a contract ends`);
 			}
 
-			await refuseOpenWork(stx, current.slug);
+			await closedWork(stx, current.slug);
 
 			return endContract(stx, current, status, by);
 		});
@@ -438,7 +476,7 @@ async function snapshot(app: App): Promise<Snap> {
 const project = host<App, Act, Reply, Snap>({
 	async open(ctx) {
 		const asks = await entryAsks();
-		const dir = await mkdtemp(join(tmpdir(), "parley-tear-"));
+		const dir = await mkdtemp(join(scratchDir(), "trial-"));
 		const faults = { armed: false, failed: false };
 		const gates = dbGates();
 		const stores = await openStores(join(dir, "durable.sqlite"), faults, gates);
