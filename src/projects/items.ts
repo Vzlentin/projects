@@ -374,7 +374,7 @@ async function knownEnd(tx: StoreReader, id: number, ref: string): Promise<void>
  * Fails when the item `to` needs the item `from`, through its `needs` edges and those of the items it needs, so that the
  * edge `item:<from> needs item:<to>` would make a cycle.
  */
-async function refuseCycle(tx: StoreReader, from: number, to: number): Promise<void> {
+export async function refuseCycle(tx: Pick<StoreReader, "item">, from: number, to: number): Promise<void> {
 	const seen = new Set([to]);
 	const next = [to];
 

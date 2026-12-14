@@ -92,7 +92,7 @@ function sql(store: DatabaseSync, query: string): string {
 }
 
 /** `query` as a statement, when it is one `SELECT` or `WITH` statement that gives columns. */
-function selectStatement(store: DatabaseSync, query: string): StatementSync {
+export function selectStatement(store: DatabaseSync, query: string): StatementSync {
 	const statement = store.prepare(query);
 	const { sourceSQL } = statement;
 	const one = query.startsWith(sourceSQL) && query.slice(sourceSQL.length).trim() === "";
