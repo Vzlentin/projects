@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.2.2](https://github.com/Vzlentin/projects/compare/v0.2.1...v0.2.2) (2026-12-14)
+
+
+### Features
+
+* **lint:** add one-transaction-per-commit and no-outer-read-in-commit rules ([cdde861](https://github.com/Vzlentin/projects/commit/cdde8611e094894f335756f11b1a08821d7c55e7))
+* **lint:** move oxlint rules to tools/oxlint/rules/ and add three local rules ([59c8ae9](https://github.com/Vzlentin/projects/commit/59c8ae98e0b1ff838475be5620437a5a59f735db))
+
+
+### Bug Fixes
+
+* **lint:** close two no-ts-or-lint-suppression bypasses and share AST helpers ([f64feb9](https://github.com/Vzlentin/projects/commit/f64feb908b0a3c77452029ecd702ef0fc85e2a41))
+* **parleys:** show the read-back view under ## Terms in parley show ([3361ceb](https://github.com/Vzlentin/projects/commit/3361ceb25b5de3f35f79ab90038573f6409d89c1))
+
 ## [0.2.1](https://github.com/Vzlentin/projects/compare/v0.2.0...v0.2.1) (2026-12-13)
 
 
